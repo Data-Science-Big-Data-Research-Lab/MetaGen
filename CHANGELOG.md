@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Version 2.0.0, in preparation.
+
 ### New
 
 - **`tuning_strains`** gives the strains of a CVOA pandemic set up to tune the hyperparameters
@@ -21,6 +23,24 @@
   stays within a trust region around the best solution of the current local run, and the run
   starts from a scrambled Sobol sequence. Runs with a seed give other results than in 1.9.0.
 - **The whole package is under GPL-3.0-or-later**, with no third-party code in it.
+- **`IntegerDefinition` and `RealDefinition` name their bounds**: `min_value`, `max_value` and
+  `step`, besides `log` and `get_attributes()`. Both are built on one numeric definition, so
+  a `Domain` saved with `pickle` by a 1.x release does not load in 2.0; define it again.
+
+### Removed
+
+What 1.8.0 deprecated:
+
+- The module paths of the 1.x releases that were renamed, such as `metagen.metaheuristics.ga`
+  or `metagen.metaheuristics.cvoa.cvoa_local`: importing one fails, as for any module that does
+  not exist; the documentation uses the current ones.
+- `CVOA.infect_individuals` and `CVOA.update_new_infected_population`; use
+  `CVOA.infect_individuals_from` and `CVOA.admit`.
+- `BaseDefinition.get_by_index`, `BaseStructureDefinition.is_base`,
+  `BaseStructureDefinition.check_base_value`, `Primitives.is_basic_vector_sequence_value`
+  and `Primitives.is_layer_vector_sequence_value`.
+- The names of `metagen.framework.solution.literals` other than `Basic`, `BasicVector`,
+  `SolLayer`, `SolLayerVector`, `SolVector` and `InputValue`.
 
 ## 1.9.0
 
