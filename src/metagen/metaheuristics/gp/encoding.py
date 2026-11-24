@@ -446,12 +446,9 @@ def _register(node: Any, layout: Layout, requires: List[_Requirement]) -> None:
 
 
 def _build(definition: Any, layout: Layout, requires: List[_Requirement]) -> Any:
-    if isinstance(definition, IntegerDefinition):
-        _, low, high, step = definition.get_attributes()
-        node: Any = _NumericLeaf(low, high, step, integer=True, log=definition.log)
-    elif isinstance(definition, RealDefinition):
-        _, real_low, real_high, real_step = definition.get_attributes()
-        node = _NumericLeaf(real_low, real_high, real_step, integer=False, log=definition.log)
+    if isinstance(definition, (IntegerDefinition, RealDefinition)):
+        node: Any = _NumericLeaf(definition.min_value, definition.max_value, definition.step,
+                                 integer=isinstance(definition, IntegerDefinition), log=definition.log)
     elif isinstance(definition, CategoricalDefinition):
         node = _CategoricalLeaf(definition.get_attributes()[1])
     elif isinstance(definition, SubsetDefinition):
