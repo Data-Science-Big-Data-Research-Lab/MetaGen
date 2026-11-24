@@ -106,7 +106,7 @@ class GAReal(types.Real):
         # GAReal always holds a RealDefinition; the declared type is what is too wide
         # (P-11). types.Real has the same three errors and no cast, for now.
         definition = cast(RealDefinition, self.get_definition())
-        _, min_value, max_value, step = definition.get_attributes()
+        min_value, max_value, step = definition.min_value, definition.max_value, definition.step
         if definition.log:
             # On a logarithmic scale the parents are blended on their logarithms.
             left, right = blend_interval(math.log(self.get()), math.log(other.get()),
@@ -151,7 +151,7 @@ class GAInteger(types.Integer):
         :rtype: Tuple[GAInteger, GAInteger]
         """
         definition = cast(IntegerDefinition, self.get_definition())
-        _, min_value, max_value, step = definition.get_attributes()
+        min_value, max_value, step = definition.min_value, definition.max_value, definition.step
         if definition.log:
             left, right = blend_interval(math.log(self.get()), math.log(other.get()),
                                          math.log(min_value), math.log(max_value))

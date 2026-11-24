@@ -417,7 +417,8 @@ def _observations(solutions: Sequence[Solution]) -> Dict[Path, List[Any]]:
 
 
 def _bounds(leaf: Union[Integer, Real]) -> Tuple[float, float, Optional[float]]:
-    _, min_value, max_value, step = leaf.get_definition().get_attributes()
+    numeric = leaf.get_definition()
+    min_value, max_value, step = numeric.min_value, numeric.max_value, numeric.step
     return float(min_value), float(max_value), (float(step) if step else None)
 
 

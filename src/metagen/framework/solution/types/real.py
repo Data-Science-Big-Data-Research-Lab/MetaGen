@@ -46,7 +46,7 @@ class Real(BaseType):
 
         definition = self.get_definition()
         if not definition.check_value(value):
-            _, min_value, max_value, step = definition.get_attributes()
+            min_value, max_value, step = definition.min_value, definition.max_value, definition.step
             grid = f", on the grid of step {step} from {min_value}" if step is not None else ""
             raise ValueError(
                 f"The value provided must be a float in the range [{min_value}, {max_value}]{grid}, not {value!r}")
@@ -69,7 +69,8 @@ class Real(BaseType):
         """
         Initialize the Real variable with a random float value in the defined ranges considering the step size.
         """
-        _, min_value, max_value, step = self.get_definition().get_attributes()
+        numeric = self.get_definition()
+        min_value, max_value, step = numeric.min_value, numeric.max_value, numeric.step
         if self.get_definition().log:
             self.set(min(max(math.exp(get_rng().uniform(math.log(min_value), math.log(max_value))), min_value),
                          max_value))
@@ -94,7 +95,8 @@ class Real(BaseType):
             logarithmic scale both are measured on the natural logarithm of the value.
         :type alteration_limit: float or RelativeAlteration or None
         """
-        _, min_value, max_value, step = self.get_definition().get_attributes()
+        numeric = self.get_definition()
+        min_value, max_value, step = numeric.min_value, numeric.max_value, numeric.step
         if self.get_definition().log:
             low, high = _log_window(self.get(), min_value, max_value, alteration_limit)
             self.set(min(max(math.exp(get_rng().uniform(low, high)), min_value), max_value))

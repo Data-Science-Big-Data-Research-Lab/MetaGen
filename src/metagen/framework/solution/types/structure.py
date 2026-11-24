@@ -174,7 +174,7 @@ class Structure(BaseType):
                 # turn took most of a genetic search over long structures, which builds a
                 # random one for every child before writing its genes
                 # (metagen-auditoria/trigen/c5/informe_c5_etapa3_cruce.md, 9).
-                _, low, high, step = base.get_attributes()
+                low, high, step = base.min_value, base.max_value, base.step
                 rng, connector = get_rng(), self.get_connector()
                 return [cast(Type[Integer], element_class)._holding(base, connector,
                                                                    rng.randrange(low, high + 1, step or 1))

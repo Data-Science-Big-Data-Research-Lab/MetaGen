@@ -240,7 +240,8 @@ class TabuSearch(Metaheuristic):
         if isinstance(value, Solution) and isinstance(other, Solution):
             return self._within_radius(value, other)
         if isinstance(value, (Integer, Real)) and isinstance(other, (Integer, Real)):
-            _, min_value, max_value, _ = value.get_definition().get_attributes()
+            numeric = value.get_definition()
+            min_value, max_value = numeric.min_value, numeric.max_value
             if isinstance(self.tabu_radius, RelativeAlteration):
                 radius = self.tabu_radius.of(min_value, max_value)
             else:
