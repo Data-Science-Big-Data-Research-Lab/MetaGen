@@ -49,6 +49,10 @@ Which one to use
       - set by the pandemic, not by a parameter
 
 
+**Tuning hyperparameters on a short budget.** When every evaluation trains a model and the budget is a few dozen or a few hundred evaluations, start with |kernel_tpe|: its model takes in every evaluation as soon as it is made, so each one informs the next candidate from the first iterations on. The genetic algorithms, |sa|, |hc| and |ts| make the most of budgets in the hundreds.
+
+**The memetic algorithm suits longer runs.** |mm| refines every child with a local search, so one of its iterations costs many evaluations. With a budget of a few dozen evaluations it gets through very few iterations, and since the limits are checked between iterations (see :ref:`choosing/index:Setting a budget`), the last one can take it well past ``max_evaluations``.
+
 **The genetic algorithms need their connector.** |ga|, |ssga| and |mm| cross solutions over, so their domain is created with ``Domain(connector=GAConnector())``; with a plain ``Domain()`` their constructor raises an error that says so. Every other metaheuristic takes a plain ``Domain()``.
 
 **The warmup is part of the budget.** Several metaheuristics sample the domain at random for a few rounds before the search starts, and those evaluations cost the same as any other: with its defaults ``HillClimbing`` spends ``population_size × (warmup_iterations + 1)`` evaluations before its first iteration, and ``TPE`` spends 220. Given ``max_evaluations`` and no ``warmup_iterations``, |tpe| and |kernel_tpe| shorten their warmup so that it and the initial population take at most a quarter of the budget, and their model has evaluations left to work with. When the fitness function takes seconds or minutes, check that figure first and lower ``warmup_iterations`` or ``population_size`` if needed.
