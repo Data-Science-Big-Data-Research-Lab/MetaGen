@@ -42,6 +42,27 @@ def matern52(squared_distance: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     return exponential * ((5.0 / 3.0) * squared_distance + root + 1.0), (-5.0 / 6.0) * (root + 1.0) * exponential
 
 
+def _cholesky(covariance: np.ndarray) -> np.ndarray:
+    """
+    The lower Cholesky factor of a covariance.
+
+    :raises RuntimeError: if the covariance is not finite or not positive definite.
+    """
+    # The line search of L-BFGS-B tries parameters extreme enough to overflow the covariance to
+    # infinity. PyTorch, in Optuna, fails on it as on a matrix that is not positive definite, and
+    # the fit falls back to the default parameters; the overflow escaped here as a ValueError of
+    # SciPy and ended the run (fn_levy_2, fn_schwefel_2, fn_rosenbrock_30... of the function bench).
+    if not np.all(np.isfinite(covariance)):
+        raise RuntimeError("The covariance is not finite.")
+    try:
+        cholesky = np.linalg.cholesky(covariance)
+    except np.linalg.LinAlgError as error:
+        raise RuntimeError("The covariance is not positive definite.") from error
+    if not np.all(np.isfinite(cholesky)):
+        raise RuntimeError("The Cholesky factor of the covariance is not finite.")
+    return cholesky
+
+
 def squared_differences(first: np.ndarray, second: np.ndarray, is_categorical: np.ndarray) -> np.ndarray:
     """
     The squared difference on every dimension between every point of ``first`` (n, d) and every
@@ -86,7 +107,7 @@ class GaussianProcessRegressor:
     def _cache(self) -> None:
         covariance = self.kernel_scale * matern52(self._squared @ self.inverse_squared_lengthscales)[0]
         covariance[np.diag_indices_from(covariance)] += self.noise_var
-        self._cholesky = np.linalg.cholesky(covariance)
+        self._cholesky = _cholesky(covariance)
         self._alpha = cho_solve((self._cholesky, True), self.y)
 
     def kernel(self, points: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
@@ -133,10 +154,7 @@ class GaussianProcessRegressor:
         value, derivative = matern52(distance)
         covariance = scale * value
         covariance[np.diag_indices_from(covariance)] += noise
-        try:
-            cholesky = np.linalg.cholesky(covariance)
-        except np.linalg.LinAlgError as error:
-            raise RuntimeError("The covariance is not positive definite.") from error
+        cholesky = _cholesky(covariance)
         alpha = cho_solve((cholesky, True), self.y)
         inverse = cho_solve((cholesky, True), np.eye(len(self.y)))
         log_likelihood = -np.log(np.diag(cholesky)).sum() - 0.5 * float(self.y @ alpha)
