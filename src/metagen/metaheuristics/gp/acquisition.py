@@ -1,0 +1,238 @@
+"""
+    Copyright (C) 2023 David Gutierrez Avilés and Manuel Jesús Jiménez Navarro
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+"""
+import math
+import warnings
+from typing import List, Optional, Tuple
+
+import numpy as np
+from scipy.optimize import fmin_l_bfgs_b, minimize_scalar
+from scipy.special import erfc, erfcx, log_ndtr
+
+from metagen.metaheuristics.gp.encoding import Layout
+from metagen.metaheuristics.gp.regressor import GaussianProcessRegressor
+
+# The logarithm of the expected improvement and how it is maximized over a mixed space follow
+# optuna/_gp/acqf.py and optuna/_gp/optim_mixed.py of Optuna 5.1.0 (MIT License, Copyright (c)
+# 2018 Preferred Networks, Inc.): 2048 points of a scrambled Sobol sequence, the best of them,
+# the best observed point and others picked by roulette as the starts of a local search that
+# alternates L-BFGS-B on the continuous dimensions, scaled by their length scales, with a search
+# on each discrete dimension, exhaustive up to 16 values or for a category and a line search
+# beyond. The gradient Optuna takes from PyTorch is written by hand.
+
+_SQRT_HALF = math.sqrt(0.5)
+_INV_SQRT_2PI = 1.0 / math.sqrt(2.0 * math.pi)
+_SQRT_HALF_PI = math.sqrt(0.5 * math.pi)
+_LOG_SQRT_2PI = math.log(math.sqrt(2.0 * math.pi))
+#: Up to how many values a discrete dimension is searched value by value.
+_EXHAUSTIVE = 16
+_STABILIZING_NOISE = 1e-12
+
+
+def standard_log_ei(z: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    ``log E[max(0, x + z)]`` for a standard normal ``x``, stable for very negative ``z`` (Eq. 9
+    of Ament et al., 2023, https://arxiv.org/abs/2310.20708), and its derivative, ``Phi(z) / ei(z)``.
+    """
+    z = np.asarray(z, dtype=float)
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        half = 0.5 * z
+        value = np.log(half * erfc(-_SQRT_HALF * z) + np.exp(-half * z) * _INV_SQRT_2PI)
+        small = z < -25
+        if small.any():
+            zs = z[small]
+            value[small] = (-0.5 * zs * zs - _LOG_SQRT_2PI
+                            + np.log1p(_SQRT_HALF_PI * zs * erfcx(-_SQRT_HALF * zs)))
+        derivative = np.exp(log_ndtr(z) - value)
+    return value, derivative
+
+
+class LogExpectedImprovement:
+    """
+    The logarithm of the expected improvement of a regressor over a threshold, on points of a
+    layout: a point is set canonical before it is scored, and one whose subsets have a size its
+    definition does not allow scores minus infinity.
+    """
+
+    def __init__(self, regressor: GaussianProcessRegressor, layout: Layout, threshold: float) -> None:
+        self.regressor = regressor
+        self.layout = layout
+        self.threshold = threshold
+        self.length_scales = regressor.length_scales
+
+    def values(self, points: np.ndarray) -> np.ndarray:
+        return self._evaluate(points, None)[0]
+
+    def values_and_gradients(self, points: np.ndarray, dimensions: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        values, gradients = self._evaluate(points, dimensions)
+        assert gradients is not None
+        return values, gradients
+
+    def _evaluate(self, points: np.ndarray, dimensions: Optional[np.ndarray]) \
+            -> Tuple[np.ndarray, Optional[np.ndarray]]:
+        canonical, active = self.layout.canonical(points)
+        mean, variance, mean_gradient, variance_gradient = self.regressor.posterior(canonical, dimensions)
+        variance = variance + _STABILIZING_NOISE
+        sigma = np.sqrt(variance)
+        z = (mean - self.threshold) / sigma
+        log_ei, derivative = standard_log_ei(z)
+        values = log_ei + np.log(sigma)
+        valid = self.layout.valid(canonical)
+        values = np.where(valid, values, -np.inf)
+        if dimensions is None:
+            return values, None
+        assert mean_gradient is not None and variance_gradient is not None
+        # z = (mean - f0) / sigma; d log sigma = d var / (2 var).
+        dz = mean_gradient / sigma[:, None] - (z / (2.0 * variance))[:, None] * variance_gradient
+        gradients = derivative[:, None] * dz + variance_gradient / (2.0 * variance)[:, None]
+        # A dimension the point leaves out does not move its score.
+        gradients = np.where(active[:, dimensions], gradients, 0.0)
+        return values, gradients
+
+
+def _gradient_ascent(acquisition: LogExpectedImprovement, point: np.ndarray, value: float,
+                     continuous: np.ndarray, tol: float) -> Tuple[np.ndarray, float, bool]:
+    """L-BFGS-B on the continuous dimensions, each divided by its length scale."""
+    if len(continuous) == 0:
+        return point, value, False
+    scales = acquisition.length_scales[continuous]
+
+    def negative(scaled: np.ndarray) -> Tuple[float, np.ndarray]:
+        candidate = point.copy()
+        candidate[continuous] = scaled * scales
+        values, gradients = acquisition.values_and_gradients(candidate[None, :], continuous)
+        if not np.isfinite(values[0]):
+            return 1e300, np.zeros_like(scaled)
+        return -float(values[0]), -gradients[0] * scales
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        scaled, negative_value, info = fmin_l_bfgs_b(negative, point[continuous] / scales,
+                                                     bounds=[(0.0, 1.0 / s) for s in scales], m=10, factr=1e7,
+                                                     pgtol=math.sqrt(tol), maxfun=15000, maxiter=200, maxls=20)
+    if -negative_value > value and info["nit"] > 0:
+        updated = point.copy()
+        updated[continuous] = scaled * scales
+        return updated, -float(negative_value), True
+    return point, value, False
+
+
+def _exhaustive_search(acquisition: LogExpectedImprovement, point: np.ndarray, value: float, dimension: int,
+                       choices: np.ndarray) -> Tuple[np.ndarray, float, bool]:
+    if len(choices) == 1:
+        return point, value, False
+    others = choices[choices != point[dimension]]
+    candidates = np.repeat(point[None, :], len(others), axis=0)
+    candidates[:, dimension] = others
+    values = acquisition.values(candidates)
+    best = int(np.argmax(values))
+    if values[best] > value:
+        return candidates[best], float(values[best]), True
+    return point, value, False
+
+
+def _line_search(acquisition: LogExpectedImprovement, point: np.ndarray, value: float, dimension: int,
+                 grid: np.ndarray, xtol: float) -> Tuple[np.ndarray, float, bool]:
+    if len(grid) == 1:
+        return point, value, False
+
+    def nearest(x: float) -> int:
+        i = int(np.clip(np.searchsorted(grid, x), 1, len(grid) - 1))
+        return i - 1 if abs(x - grid[i - 1]) < abs(x - grid[i]) else i
+
+    current = nearest(point[dimension])
+    cache = {current: -value}
+    probe = point.copy()
+
+    def negative_at(i: int) -> float:
+        if i not in cache:
+            probe[dimension] = grid[i]
+            cache[i] = -float(acquisition.values(probe[None, :])[0])
+        return cache[i]
+
+    def interpolated(x: float) -> float:
+        if x < grid[0] or x > grid[-1]:
+            return math.inf
+        right = int(np.clip(np.searchsorted(grid, x), 1, len(grid) - 1))
+        left = right - 1
+        weight = (grid[right] - x) / (grid[right] - grid[left])
+        return weight * negative_at(left) + (1.0 - weight) * negative_at(right)
+
+    eps = 1e-12
+    result = minimize_scalar(interpolated, bracket=(grid[0] - eps, grid[current], grid[-1] + eps), method="brent",
+                             tol=xtol)
+    best = nearest(float(result.x))
+    best_value = -negative_at(best)
+    if best != current and best_value > value:
+        updated = point.copy()
+        updated[dimension] = grid[best]
+        return updated, best_value, True
+    return point, value, False
+
+
+def _local_search(acquisition: LogExpectedImprovement, start: np.ndarray, tol: float,
+                  max_iterations: int = 100) -> Tuple[np.ndarray, float]:
+    """From one start, alternate the continuous and the discrete dimensions until none of them moves."""
+    layout = acquisition.layout
+    continuous = layout.continuous
+    discrete = list(layout.discrete)
+    choices = [layout.slots[i].choices() for i in discrete]
+    xtols = [float(np.min(np.diff(c), initial=np.inf)) / 4.0 for c in choices]
+    point = start.copy()
+    value = float(acquisition.values(point[None, :])[0])
+    continuous_kind = -1
+    last_changed = continuous_kind
+    for _ in range(max_iterations):
+        point, value, updated = _gradient_ascent(acquisition, point, value, continuous, tol)
+        if updated:
+            last_changed = continuous_kind
+        for dimension, values, xtol in zip(discrete, choices, xtols):
+            if last_changed == dimension:
+                return point, value
+            if layout.slots[dimension].categorical or len(values) <= _EXHAUSTIVE:
+                point, value, updated = _exhaustive_search(acquisition, point, value, dimension, values)
+            else:
+                point, value, updated = _line_search(acquisition, point, value, dimension, values, xtol)
+            if updated:
+                last_changed = dimension
+        if last_changed == continuous_kind:
+            return point, value
+    return point, value
+
+
+def maximize(acquisition: LogExpectedImprovement, warm_starts: np.ndarray, rng: np.random.Generator,
+             n_preliminary_samples: int = 2048, n_local_search: int = 10, tol: float = 1e-4) -> np.ndarray:
+    """
+    The point that maximizes the acquisition: local searches from the best of
+    ``n_preliminary_samples`` points, the warm starts (the best observed points) and others
+    drawn by roulette from the preliminary samples, ``n_local_search`` starts in all.
+    """
+    samples = acquisition.layout.sample(n_preliminary_samples, rng)
+    values = acquisition.values(samples)
+    best = int(np.argmax(values))
+    finite = np.isfinite(values)
+    weights = np.where(finite, np.exp(np.where(finite, values - values[best], 0.0)), 0.0)
+    weights[best] = 0.0
+    total = weights.sum()
+    weights = weights / total if total > 0 else weights
+    extra = min(n_local_search - len(warm_starts) - 1, int(np.count_nonzero(weights > 0.0)))
+    chosen: List[int] = [best]
+    if extra > 0:
+        chosen += list(rng.choice(len(samples), size=extra, replace=False, p=weights))
+    starts = np.vstack([samples[chosen], warm_starts]) if len(warm_starts) else samples[chosen]
+    results = [_local_search(acquisition, start, tol) for start in starts]
+    point, _ = max(results, key=lambda result: result[1])
+    return acquisition.layout.canonical(point[None, :])[0][0]
