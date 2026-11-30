@@ -14,6 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
+from contextlib import AbstractContextManager, nullcontext
 from copy import deepcopy
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, cast
 
@@ -28,6 +29,25 @@ from metagen.metaheuristics.gp.encoding import Layout, _resolve
 from metagen.metaheuristics.gp.regressor import fit_regressor, standardize
 from metagen.metaheuristics.racing import Racing
 from metagen.metaheuristics.tools import solution_class
+
+
+def _one_blas_thread() -> AbstractContextManager:
+    """
+    A context in which NumPy's BLAS runs on one thread, if threadpoolctl is installed.
+
+    The fit and the search of the acquisition make thousands of operations on matrices of a few
+    dozen rows, where a BLAS that spreads each one over several threads spends its time
+    synchronizing them.
+    """
+    # Measured on a Mac with OpenBLAS (3 threads): 100 evaluations on a function of two variables
+    # took 59.6 s, and 1.1 s on one thread. Optuna sets OPENBLAS_NUM_THREADS for its optimizer,
+    # which OpenBLAS reads only when it is loaded. threadpoolctl comes with scikit-learn and is not
+    # a dependency of the package: without it the results are the same, only slower.
+    try:
+        from threadpoolctl import threadpool_limits
+    except ImportError:
+        return nullcontext()
+    return cast(AbstractContextManager, threadpool_limits(limits=1, user_api="blas"))
 
 
 class GaussianProcessSearch(Metaheuristic):
@@ -161,7 +181,8 @@ class GaussianProcessSearch(Metaheuristic):
         maximizes the logarithm of the expected improvement and add it to them.
         """
         history = list(solutions)
-        candidate = self.propose(history)
+        with _one_blas_thread():
+            candidate = self.propose(history)
         candidate.evaluate(self.fitness_function)
         history.append(candidate)
         return history, min(self._best_so_far(), candidate, key=Solution.get_fitness)

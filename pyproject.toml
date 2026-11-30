@@ -94,7 +94,8 @@ check_untyped_defs = true
 # The third-party packages that ship no types, the optional ones among them: only these are
 # taken as they come. A module of the package that does not exist is an error.
 [[tool.mypy.overrides]]
-module = ["joblib.*", "matplotlib.*", "networkx.*", "ray.*", "scipy.*", "tensorboardX.*", "torch.*", "xarray.*"]
+module = ["joblib.*", "matplotlib.*", "networkx.*", "ray.*", "scipy.*", "tensorboardX.*", "threadpoolctl.*", "torch.*",
+          "xarray.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

@@ -289,15 +289,37 @@ class Layout:
     def active(self, points: np.ndarray) -> np.ndarray:
         """Which dimensions of each point are part of the solution it stands for."""
         active = np.ones(points.shape, dtype=bool)
+        # Each dimension a requirement reads is decoded once for every point, with NumPy: decoding
+        # it point by point, once per dimension that depends on it, was nearly all the time of an
+        # iteration on a domain with long dynamic structures (53 s on the full domain of the tests).
+        decoded: Dict[int, np.ndarray] = {}
         for index, slot in enumerate(self.slots):
             for kind, source, value in slot.requires:
+                if source not in decoded:
+                    decoded[source] = self._decoded(source, points[:, source])
                 if kind == "condition":
-                    taken = [self.slots[source].value(coordinate) for coordinate in points[:, source]]
-                    active[:, index] &= np.array([taken_value in value for taken_value in taken], dtype=bool)
+                    active[:, index] &= self._satisfies(source, decoded[source], value)
                 else:
-                    lengths = np.array([self.slots[source].value(coordinate) for coordinate in points[:, source]])
-                    active[:, index] &= active[:, source] & (lengths > value)
+                    active[:, index] &= active[:, source] & (decoded[source] > value)
         return active
+
+    def _decoded(self, index: int, coordinates: np.ndarray) -> np.ndarray:
+        """The coordinates of a dimension as values: a category by its index, a number on its grid."""
+        slot = self.slots[index]
+        if slot.kind == "categorical":
+            return coordinates.astype(int)
+        if slot.kind == "element":
+            return coordinates >= 0.5
+        numbers = slot.unnormalize(coordinates)
+        return np.rint(numbers).astype(int) if slot.integer or slot.kind == "length" else numbers
+
+    def _satisfies(self, index: int, decoded: np.ndarray, values: List[Any]) -> np.ndarray:
+        """Whether the decoded values of a dimension are among the values a condition gives."""
+        slot = self.slots[index]
+        if slot.kind == "categorical":
+            allowed = [position for position, category in enumerate(slot.categories) if category in values]
+            return np.isin(decoded, allowed)
+        return np.isin(decoded, values)
 
     def canonical(self, points: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         """
