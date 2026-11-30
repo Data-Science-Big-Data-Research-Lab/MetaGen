@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **`GaussianProcessSearch`**, Bayesian optimization with a Gaussian process: every iteration
+  fits a Matérn 5/2 process to the solutions evaluated so far and evaluates the solution that
+  maximizes the logarithm of the expected improvement, for fitness functions that are
+  expensive to evaluate, such as training a model. It follows the Gaussian process sampler of
+  Optuna, on NumPy and SciPy, and takes every kind of variable of a domain: groups,
+  structures, conditional variables, subsets and logarithmic scales. With `threadpoolctl`
+  installed, its linear algebra runs on one thread.
+
 ## 1.8.0
 
 MetaGen 1.8.0 makes assigning a value to a solution independent of the random sequence of a

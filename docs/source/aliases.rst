@@ -27,6 +27,7 @@
 .. |rs| replace:: :class:`RS <metagen.metaheuristics.RandomSearch>`
 .. |tpe| replace:: :class:`TPE <metagen.metaheuristics.TPE>`
 .. |kernel_tpe| replace:: :class:`KernelTPE <metagen.metaheuristics.KernelTPE>`
+.. |gp| replace:: :class:`GaussianProcessSearch <metagen.metaheuristics.GaussianProcessSearch>`
 .. |sa| replace:: :class:`SA <metagen.metaheuristics.SA>`
 .. |hc| replace:: :class:`HillClimbing <metagen.metaheuristics.HillClimbing>`
 .. |ts| replace:: :class:`TS <metagen.metaheuristics.TabuSearch>`
