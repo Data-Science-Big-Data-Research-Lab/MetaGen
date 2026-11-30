@@ -4429,3 +4429,74 @@ def test_f85_threadpoolctl_es_una_dependencia_del_paquete():
     cota = next(dependencia for dependencia in dependencias if dependencia.startswith("threadpoolctl"))
     minimas = (_raiz_del_repo() / "constraints" / "minimum.txt").read_text()
     assert f"threadpoolctl=={cota.split('>=')[1].strip()}" in minimas.splitlines()
+
+
+# --------------------------------------------------------------------------------
+# F-86: GaussianProcessSearch calculaba que dimensiones estan activas recorriendo en Python
+# todas las dimensiones en cada evaluacion de la adquisicion (AUD-003 de la auditoria
+# cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_f86_la_busqueda_local_de_gp_no_recalcula_la_actividad_en_cada_evaluacion(monkeypatch):
+    """F-86: cada evaluacion de la adquisicion pasaba por `Layout.active`, que recorria en Python
+    las 291 dimensiones del dominio completo de los tests: el 72 % del tiempo de una busqueda.
+    La actividad de un punto solo depende de las dimensiones que la deciden, asi que la busqueda
+    local la calcula una vez por punto y la rehace solo cuando se mueve una de ellas."""
+    from conftest import build_full_domain
+
+    from metagen.metaheuristics import GaussianProcessSearch
+    from metagen.metaheuristics.gp import acquisition, encoding
+
+    cuentas = {"activa": 0, "evaluacion": 0}
+    activa, evalua = encoding.Layout.active, acquisition.LogExpectedImprovement._evaluate
+
+    def activa_contada(self, puntos):
+        cuentas["activa"] += 1
+        return activa(self, puntos)
+
+    def evalua_contada(self, *argumentos):
+        cuentas["evaluacion"] += 1
+        return evalua(self, *argumentos)
+
+    monkeypatch.setattr(encoding.Layout, "active", activa_contada)
+    monkeypatch.setattr(acquisition.LogExpectedImprovement, "_evaluate", evalua_contada)
+    GaussianProcessSearch(build_full_domain(), lambda solucion: len(repr(solucion)) % 97 / 97.0,
+                          population_size=4, max_iterations=2, seed=0).run()
+    assert cuentas["activa"] * 5 < cuentas["evaluacion"], cuentas
+
+
+def test_f86_la_actividad_vectorizada_es_la_de_cada_dimension():
+    """F-86: `Layout.active` comprueba cada requisito distinto una vez y combina; da lo mismo que
+    la definicion, dimension a dimension (condiciones, longitudes y estructuras anidadas)."""
+    import numpy as np
+    from conftest import build_full_domain
+
+    from metagen.metaheuristics.gp.encoding import Layout
+
+    def por_dimension(disposicion, puntos):
+        activa = np.ones(puntos.shape, dtype=bool)
+        for indice, slot in enumerate(disposicion.slots):
+            for clase, fuente, valor in slot.requires:
+                decodificado = disposicion._decoded(fuente, puntos[:, fuente])
+                if clase == "condition":
+                    activa[:, indice] &= disposicion._satisfies(fuente, decodificado, valor)
+                else:
+                    activa[:, indice] &= activa[:, fuente] & (decodificado > valor)
+        return activa
+
+    condicional = Domain()
+    condicional.define_categorical("modo", ["a", "b", "c"])
+    condicional.define_integer("k", 0, 5)
+    condicional.define_dynamic_structure("v", 1, 4)
+    condicional.set_structure_to_integer("v", 0, 3)
+    condicional.define_real("r", 0.0, 1.0)
+    condicional.set_condition("r", "modo", ["b", "c"])
+    condicional.define_real("q", 0.0, 1.0)
+    condicional.set_condition("q", "k", [1, 3])
+    generador = np.random.default_rng(0)
+    for dominio in (build_full_domain(), condicional):
+        disposicion = Layout(dominio)
+        for _ in range(50):
+            puntos = disposicion.sample(8, generador)
+            puntos += generador.normal(0.0, 0.3, puntos.shape) * ~disposicion.is_categorical
+            assert (disposicion.active(puntos) == por_dimension(disposicion, puntos)).all()

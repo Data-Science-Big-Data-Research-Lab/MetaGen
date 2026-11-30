@@ -78,17 +78,26 @@ class LogExpectedImprovement:
         self.threshold = threshold
         self.length_scales = regressor.length_scales
 
-    def values(self, points: np.ndarray) -> np.ndarray:
-        return self._evaluate(points, None)[0]
+    def values(self, points: np.ndarray, active: Optional[np.ndarray] = None) -> np.ndarray:
+        """
+        The score of each point. ``active``, the active dimensions shared by every point, can be
+        given when the points differ only in dimensions that do not decide them.
+        """
+        return self._evaluate(points, None, active)[0]
 
-    def values_and_gradients(self, points: np.ndarray, dimensions: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        values, gradients = self._evaluate(points, dimensions)
+    def values_and_gradients(self, points: np.ndarray, dimensions: np.ndarray,
+                             active: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
+        values, gradients = self._evaluate(points, dimensions, active)
         assert gradients is not None
         return values, gradients
 
-    def _evaluate(self, points: np.ndarray, dimensions: Optional[np.ndarray]) \
+    def _evaluate(self, points: np.ndarray, dimensions: Optional[np.ndarray], active: Optional[np.ndarray]) \
             -> Tuple[np.ndarray, Optional[np.ndarray]]:
-        canonical, active = self.layout.canonical(points)
+        if active is None:
+            canonical, active = self.layout.canonical(points)
+        else:
+            active = np.broadcast_to(active, points.shape)
+            canonical = np.where(active, points, self.layout.neutral)
         mean, variance, mean_gradient, variance_gradient = self.regressor.posterior(canonical, dimensions)
         variance = variance + _STABILIZING_NOISE
         sigma = np.sqrt(variance)
@@ -109,7 +118,8 @@ class LogExpectedImprovement:
 
 
 def _gradient_ascent(acquisition: LogExpectedImprovement, point: np.ndarray, value: float,
-                     continuous: np.ndarray, tol: float) -> Tuple[np.ndarray, float, bool]:
+                     continuous: np.ndarray, tol: float, active: Optional[np.ndarray] = None) \
+        -> Tuple[np.ndarray, float, bool]:
     """L-BFGS-B on the continuous dimensions, each divided by its length scale."""
     if len(continuous) == 0:
         return point, value, False
@@ -118,7 +128,7 @@ def _gradient_ascent(acquisition: LogExpectedImprovement, point: np.ndarray, val
     def negative(scaled: np.ndarray) -> Tuple[float, np.ndarray]:
         candidate = point.copy()
         candidate[continuous] = scaled * scales
-        values, gradients = acquisition.values_and_gradients(candidate[None, :], continuous)
+        values, gradients = acquisition.values_and_gradients(candidate[None, :], continuous, active)
         if not np.isfinite(values[0]):
             return 1e300, np.zeros_like(scaled)
         return -float(values[0]), -gradients[0] * scales
@@ -136,13 +146,13 @@ def _gradient_ascent(acquisition: LogExpectedImprovement, point: np.ndarray, val
 
 
 def _exhaustive_search(acquisition: LogExpectedImprovement, point: np.ndarray, value: float, dimension: int,
-                       choices: np.ndarray) -> Tuple[np.ndarray, float, bool]:
+                       choices: np.ndarray, active: Optional[np.ndarray] = None) -> Tuple[np.ndarray, float, bool]:
     if len(choices) == 1:
         return point, value, False
     others = choices[choices != point[dimension]]
     candidates = np.repeat(point[None, :], len(others), axis=0)
     candidates[:, dimension] = others
-    values = acquisition.values(candidates)
+    values = acquisition.values(candidates, active)
     best = int(np.argmax(values))
     if values[best] > value:
         return candidates[best], float(values[best]), True
@@ -150,7 +160,7 @@ def _exhaustive_search(acquisition: LogExpectedImprovement, point: np.ndarray, v
 
 
 def _line_search(acquisition: LogExpectedImprovement, point: np.ndarray, value: float, dimension: int,
-                 slot: Slot, xtol: float) -> Tuple[np.ndarray, float, bool]:
+                 slot: Slot, xtol: float, active: Optional[np.ndarray] = None) -> Tuple[np.ndarray, float, bool]:
     """Brent's method on the acquisition interpolated between the values of the grid of a discrete dimension."""
     size = slot.size
     if size == 1:
@@ -167,7 +177,7 @@ def _line_search(acquisition: LogExpectedImprovement, point: np.ndarray, value: 
     def negative_at(i: int) -> float:
         if i not in cache:
             probe[dimension] = at(i)
-            cache[i] = -float(acquisition.values(probe[None, :])[0])
+            cache[i] = -float(acquisition.values(probe[None, :], active)[0])
         return cache[i]
 
     def interpolated(x: float) -> float:
@@ -208,23 +218,38 @@ def _local_search(acquisition: LogExpectedImprovement, start: np.ndarray, tol: f
              min(float(slot.at(np.array([1]))[0] - slot.at(np.array([0]))[0]),
                  float(slot.at(np.array([slot.size - 1]))[0] - slot.at(np.array([slot.size - 2]))[0])) / 4.0
              for slot in slots]
+    # Which dimensions of the point are active depends only on the dimensions that decide them:
+    # a move along any other one keeps them, and they are worked out again only when one of those
+    # moves. Working them out at every score was most of the time of a search on a domain with
+    # structures (F-86).
+    sources = layout.requirement_sources
+    continuous_decides = any(int(i) in sources for i in continuous)
     point = start.copy()
     value = float(acquisition.values(point[None, :])[0])
+    fixed = layout.active(point[None, :])[0]
     continuous_kind = -1
     last_changed = continuous_kind
     for _ in range(max_iterations):
-        point, value, updated = _gradient_ascent(acquisition, point, value, continuous, tol)
+        point, value, updated = _gradient_ascent(acquisition, point, value, continuous, tol,
+                                                 None if continuous_decides else fixed)
         if updated:
             last_changed = continuous_kind
+            if continuous_decides:
+                fixed = layout.active(point[None, :])[0]
         for dimension, slot, whole, values, xtol in zip(discrete, slots, exhaustive, choices, xtols):
             if last_changed == dimension:
                 return point, value
+            decides = dimension in sources
             if whole:
-                point, value, updated = _exhaustive_search(acquisition, point, value, dimension, values)
+                point, value, updated = _exhaustive_search(acquisition, point, value, dimension, values,
+                                                           None if decides else fixed)
             else:
-                point, value, updated = _line_search(acquisition, point, value, dimension, slot, xtol)
+                point, value, updated = _line_search(acquisition, point, value, dimension, slot, xtol,
+                                                     None if decides else fixed)
             if updated:
                 last_changed = dimension
+                if decides:
+                    fixed = layout.active(point[None, :])[0]
         if last_changed == continuous_kind:
             return point, value
     return point, value

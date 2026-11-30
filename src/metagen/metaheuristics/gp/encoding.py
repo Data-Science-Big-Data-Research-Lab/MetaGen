@@ -219,6 +219,45 @@ class Layout:
         self.continuous = np.flatnonzero([slot.continuous for slot in self.slots]).astype(int)
         self.discrete = np.flatnonzero([not slot.continuous for slot in self.slots]).astype(int)
         self.neutral = np.array([slot.neutral for slot in self.slots], dtype=float)
+        self._requirements()
+
+    def _requirements(self) -> None:
+        """
+        The distinct requirements of the layout and which dimensions need each, worked out once.
+
+        A dimension lists the whole chain of what it needs, outer ones first: a position of a
+        dynamic structure inside another lists the length of the outer one too. So a dimension
+        is active when every requirement it lists holds, and a requirement on a length does not
+        have to look at whether the length itself is active.
+        """
+        conditions: List[Tuple[int, Tuple[Any, ...]]] = []
+        lengths: List[Tuple[int, int]] = []
+        needs: List[Tuple[int, int]] = []  # (requirement, dimension), with lengths numbered after conditions
+        for index, slot in enumerate(self.slots):
+            for kind, source, value in slot.requires:
+                if kind == "condition":
+                    key = (source, tuple(value))
+                    if key not in conditions:
+                        conditions.append(key)
+                    needs.append((conditions.index(key), index))
+                else:
+                    if (source, value) not in lengths:
+                        lengths.append((source, value))
+                    needs.append((-1 - lengths.index((source, value)), index))
+        self._conditions = conditions
+        self._length_sources = np.array([source for source, _ in lengths], dtype=int)
+        self._length_positions = np.array([position for _, position in lengths], dtype=int)
+        self._sources = sorted({source for source, _ in conditions} | {source for source, _ in lengths})
+        #: The dimensions whose value decides which dimensions are active; moving any other one
+        #: leaves the active dimensions of a point as they are.
+        self.requirement_sources = frozenset(self._sources)
+        # Where each length requirement reads its length among the decoded sources.
+        self._length_columns = np.array([self._sources.index(source) for source, _ in lengths], dtype=int)
+        # requirement x dimension, 1 where the dimension needs the requirement.
+        self._needs = np.zeros((len(conditions) + len(lengths), self.dimension), dtype=np.int64)
+        for requirement, index in needs:
+            self._needs[requirement if requirement >= 0 else len(conditions) - 1 - requirement, index] = 1
+        self._has_requirements = bool(needs)
 
     def _add(self, slot: Slot) -> int:
         self.slots.append(slot)
@@ -315,20 +354,22 @@ class Layout:
 
     def active(self, points: np.ndarray) -> np.ndarray:
         """Which dimensions of each point are part of the solution it stands for."""
-        active = np.ones(points.shape, dtype=bool)
+        if not self._has_requirements:
+            return np.ones(points.shape, dtype=bool)
         # Each dimension a requirement reads is decoded once for every point, with NumPy: decoding
         # it point by point, once per dimension that depends on it, was nearly all the time of an
         # iteration on a domain with long dynamic structures (53 s on the full domain of the tests).
-        decoded: Dict[int, np.ndarray] = {}
-        for index, slot in enumerate(self.slots):
-            for kind, source, value in slot.requires:
-                if source not in decoded:
-                    decoded[source] = self._decoded(source, points[:, source])
-                if kind == "condition":
-                    active[:, index] &= self._satisfies(source, decoded[source], value)
-                else:
-                    active[:, index] &= active[:, source] & (decoded[source] > value)
-        return active
+        # Then each distinct requirement is checked once, and a dimension is active when none of
+        # those it needs fails: walking the dimensions in Python at every call was 72 % of a run on
+        # that domain, about 80 000 calls in 6 iterations (F-86).
+        decoded = {source: self._decoded(source, points[:, source]) for source in self._sources}
+        holds = np.empty((len(points), len(self._needs)), dtype=bool)
+        for row, (source, values) in enumerate(self._conditions):
+            holds[:, row] = self._satisfies(source, decoded[source], list(values))
+        if len(self._length_sources):
+            sources = np.stack([decoded[source] for source in self._sources], axis=1)
+            holds[:, len(self._conditions):] = sources[:, self._length_columns] > self._length_positions
+        return ((~holds).astype(np.int64) @ self._needs) == 0
 
     def _decoded(self, index: int, coordinates: np.ndarray) -> np.ndarray:
         """The coordinates of a dimension as values: a category by its index, a number on its grid."""
@@ -353,7 +394,7 @@ class Layout:
         The points with every dimension they leave out set to its neutral value, and which
         dimensions those are.
         """
-        if not any(slot.requires for slot in self.slots):
+        if not self._has_requirements:
             return points, np.ones(points.shape, dtype=bool)
         active = self.active(points)
         return np.where(active, points, self.neutral), active
