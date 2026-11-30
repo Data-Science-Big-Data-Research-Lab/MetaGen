@@ -4675,3 +4675,39 @@ def test_a15_la_busqueda_local_de_gp_mueve_un_subconjunto_de_tamano_fijo():
     assert puntuacion.values(inicio[None, :])[0] < 0.0
     _, valor = acquisition._local_search(puntuacion, inicio, 1e-4)
     assert valor == 0.0
+
+
+# --------------------------------------------------------------------------------
+# A-14: en distribuido global, cada trozo ajustaba el proceso gaussiano con solo su parte del
+# historial (AUD-008 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_a14_gp_distribuido_global_propone_desde_todo_el_historial(ray_runtime, monkeypatch):
+    """A-14: el reparto comun barajaba el historial y daba un trozo a cada CPU, y cada trabajador
+    ajustaba su proceso con su trozo y con el mejor de ese trozo como umbral. Ahora el proceso
+    principal ajusta uno con todo el historial y propone una solucion por trozo, con las
+    anteriores tomadas al mejor valor visto; los trabajadores solo evaluan."""
+    from metagen.metaheuristics import GaussianProcessSearch
+
+    propuestas = []
+    original = GaussianProcessSearch.propose_batch
+
+    def espia(self, historial, cuantas):
+        soluciones = original(self, historial, cuantas)
+        propuestas.append((len(historial), [repr(solucion) for solucion in soluciones]))
+        return soluciones
+
+    monkeypatch.setattr(GaussianProcessSearch, "propose_batch", espia)
+
+    def esfera(solucion):
+        return solucion["x"] ** 2 + solucion["y"] ** 2
+
+    dominio = Domain()
+    dominio.define_real("x", -5.0, 5.0)
+    dominio.define_real("y", -5.0, 5.0)
+    busqueda = GaussianProcessSearch(dominio, esfera, population_size=6, max_iterations=3, distributed=True,
+                                     seed=0)
+    busqueda.run()
+    assert [tamano for tamano, _ in propuestas] == [6, 8, 10]
+    assert all(len(lote) == 2 and len(set(lote)) == 2 for _, lote in propuestas)
+    assert busqueda.evaluations == 6 + 3 * 2

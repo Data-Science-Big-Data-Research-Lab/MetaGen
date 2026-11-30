@@ -26,7 +26,7 @@ from metagen.metaheuristics._parameters import require_integer
 from metagen.metaheuristics.base import Metaheuristic
 from metagen.metaheuristics.gp.acquisition import LogExpectedImprovement, maximize
 from metagen.metaheuristics.gp.encoding import Layout, _resolve
-from metagen.metaheuristics.gp.regressor import fit_regressor, standardize
+from metagen.metaheuristics.gp.regressor import GaussianProcessRegressor, fit_regressor, standardize
 from metagen.metaheuristics.racing import Racing
 from metagen.metaheuristics.tools import solution_class
 
@@ -48,6 +48,13 @@ def _one_blas_thread() -> AbstractContextManager:
     from threadpoolctl import threadpool_limits
 
     return cast(AbstractContextManager, threadpool_limits(limits=1, user_api="blas"))
+
+
+
+def _evaluated(solution: Solution, fitness_function: Callable[[Solution], float]) -> Solution:
+    """A solution evaluated, in a worker of a distributed run."""
+    solution.evaluate(fitness_function)
+    return solution
 
 
 class GaussianProcessSearch(Metaheuristic):
@@ -81,8 +88,10 @@ class GaussianProcessSearch(Metaheuristic):
 
     A run costs ``population_size + max_iterations`` evaluations. Fitting the process grows
     with the cube of the number of solutions evaluated, so each iteration costs more than the
-    one before. Under the global distribution model every slice fits a process to its share of
-    the solutions and evaluates one, so an iteration costs as many evaluations as there are
+    one before. Under the global distribution model an iteration fits one process to every
+    solution evaluated and proposes one solution per slice, each one with those proposed
+    before it taken as evaluated at the best value so far (a constant liar), so that they
+    differ; the slices evaluate them, and an iteration costs as many evaluations as there are
     slices.
 
     :param domain: The problem domain that defines the solution space
@@ -199,26 +208,70 @@ class GaussianProcessSearch(Metaheuristic):
         :return: The solution that maximizes the acquisition.
         :rtype: Solution
         """
+        return self.propose_batch(history, 1)[0]
+
+    def propose_batch(self, history: List[Solution], count: int) -> List[Solution]:
+        """
+        The next ``count`` solutions to evaluate, unevaluated. One process is fitted to the
+        history; each solution maximizes the acquisition with the ones proposed before it
+        taken as evaluated at the best value so far, so that the next one looks elsewhere.
+
+        :param history: The solutions evaluated so far.
+        :type history: List[Solution]
+        :param count: How many solutions to propose.
+        :type count: int
+        :return: The solutions, in the order they were proposed.
+        :rtype: List[Solution]
+        """
+        # A batch for the global distribution model (A-14): every slice fitted a process to its
+        # share of the history, with the best of that share as its threshold. The pending
+        # solutions take the best value seen, the constant liar of Ginsbourger et al. (2010);
+        # the kernel is not fitted again for them, only the posterior is worked out. With one
+        # solution this is the sequential proposal, draw for draw.
         points = np.array([self._point(solution) for solution in history]).reshape(len(history),
                                                                                     self.layout.dimension)
         # Everything minimizes in MetaGen; the process maximizes, as Optuna's does.
         values = standardize(-np.array([solution.get_fitness() for solution in history], dtype=float))
         regressor = fit_regressor(points, values, self.layout.is_categorical, self.deterministic_objective)
         best = int(np.argmax(values))
-        acquisition = LogExpectedImprovement(regressor, self.layout, float(values[best]))
-        point = maximize(acquisition, points[best:best + 1], get_numpy_rng(),
-                         n_preliminary_samples=self.n_preliminary_samples, n_local_search=self.n_local_search)
-        solution_type = solution_class(self.domain)
-        candidate = self.layout.decode(point, solution_type(self.domain, connector=self.domain.get_connector()))
         incumbent = history[int(np.argmin([solution.get_fitness() for solution in history]))]
-        for path, _ in self.layout.permutations:
-            if not candidate.is_active(cast(str, path[0])):
-                continue
-            permutation, chosen = _resolve(candidate, path), _resolve(incumbent, path)
-            if permutation is not None and chosen is not None:
-                permutation.set(deepcopy(chosen.get()))
-                permutation.mutate(alteration_limit=1)
-        return candidate
+        solution_type = solution_class(self.domain)
+        candidates = []
+        for number in range(count):
+            acquisition = LogExpectedImprovement(regressor, self.layout, float(values[best]))
+            point = maximize(acquisition, points[best:best + 1], get_numpy_rng(),
+                             n_preliminary_samples=self.n_preliminary_samples, n_local_search=self.n_local_search)
+            candidate = self.layout.decode(point, solution_type(self.domain, connector=self.domain.get_connector()))
+            for path, _ in self.layout.permutations:
+                if not candidate.is_active(cast(str, path[0])):
+                    continue
+                permutation, chosen = _resolve(candidate, path), _resolve(incumbent, path)
+                if permutation is not None and chosen is not None:
+                    permutation.set(deepcopy(chosen.get()))
+                    permutation.mutate(alteration_limit=1)
+            candidates.append(candidate)
+            if number + 1 < count:
+                regressor = GaussianProcessRegressor(
+                    np.vstack([regressor.X, point]), np.append(regressor.y, values[best]), regressor.is_categorical,
+                    regressor.inverse_squared_lengthscales, regressor.kernel_scale, regressor.noise_var)
+                regressor._cache()
+        return candidates
+
+    def _launch_distributed_method(self, method: Callable) -> Tuple[List[Solution], Solution]:
+        """
+        Under the global distribution model, an iteration is proposed on the driver, from the
+        whole history, and only its evaluations run on Ray, one solution per slice. The
+        initialization and the islands model go as in every metaheuristic.
+        """
+        if method.__name__ != "iterate" or self.current_iteration == -1 or self.distribution_model != "global":
+            return super()._launch_distributed_method(method)
+        from metagen.metaheuristics.distributed_tools import assign_load_equally, scatter
+        history = list(self.current_solutions)
+        self.distributed_slices = len(assign_load_equally(len(history), self.minimum_slice))
+        with _one_blas_thread():
+            candidates = self.propose_batch(history, self.distributed_slices)
+        evaluated = scatter(_evaluated, [(candidate, self.fitness_function) for candidate in candidates], counted=1)
+        return history + evaluated, min([self._best_so_far(), *evaluated], key=Solution.get_fitness)
 
     def select_survivors(self, parents: List[Solution], offspring: List[Solution]) -> List[Solution]:
         """
