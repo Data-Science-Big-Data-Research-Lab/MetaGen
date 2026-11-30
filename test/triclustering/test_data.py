@@ -328,7 +328,6 @@ def _gds(path, values=None, extra_column=True, zipped=False):
     """A GDS in miniature: two protocols, three hours, two series of the first protocol and
     one of the second (as GDS4472, with its series as another factor)."""
     samples = [f"GSM{index}" for index in range(9)]
-    hours = {0: "hour 0", 1: "hour 8", 2: "hour 16"}
     lines = ["^DATABASE = Geo", "^DATASET = GDS0"]
     subsets = [("protocol", "silencing", samples[:6]), ("protocol", "control", samples[6:]),
                ("other", "TC 1", samples[0:6:2]), ("other", "TC 2", samples[1:6:2]), ("other", "TC n/a", samples[6:])]

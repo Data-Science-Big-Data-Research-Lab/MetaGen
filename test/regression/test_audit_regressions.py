@@ -1970,7 +1970,7 @@ def test_a01_los_cruces_de_una_generacion_no_usan_la_misma_pareja(nombre, monkey
     el cruce devolvia al padre y dejaba de recombinar."""
     # GA y Memetic crian con genetic_tools.breed_children, que la llama desde alli (F-78).
     import metagen.metaheuristics.genetic.genetic_tools as modulo
-    from metagen.metaheuristics import GA, GAConnector, Memetic
+    from metagen.metaheuristics import GA, Memetic
 
     original = modulo.yield_two_children
     parejas = []
@@ -4592,3 +4592,28 @@ def test_p15_las_docstrings_describen_lo_que_hace_cada_tipo():
     assert "categorical" not in inspect.getdoc(Real.__init__)
     assert list(inspect.signature(calculate_exploration_rate).parameters) == [
         "current_fitness", "neighbor_fitness", "temperature"]
+
+
+# --------------------------------------------------------------------------------
+# P-16: avisos menores de pylint y ruff (AUD-013 de la auditoria cientifica del 30 de
+# noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_p16_todo_open_de_texto_del_paquete_dice_su_codificacion():
+    """P-16: el historial de `_budget.py` y de TriGen se abria sin `encoding`, asi que dependia de
+    la configuracion regional de la maquina. Hoy solo escribe ASCII (`json.dumps` lo escapa), pero
+    un `open` de texto del paquete dice siempre su codificacion. El resto de P-16 (importaciones y
+    variables sin usar) lo vigila `ruff --select F` en el CI."""
+    import ast
+
+    sin_codificacion = []
+    for fichero in sorted((_raiz_del_repo() / "src" / "metagen").rglob("*.py")):
+        for nodo in ast.walk(ast.parse(fichero.read_text(encoding="utf-8"))):
+            if not (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id == "open"):
+                continue
+            modo = nodo.args[1] if len(nodo.args) > 1 else next(
+                (clave.value for clave in nodo.keywords if clave.arg == "mode"), None)
+            binario = isinstance(modo, ast.Constant) and "b" in str(modo.value)
+            if not binario and not any(clave.arg == "encoding" for clave in nodo.keywords):
+                sin_codificacion.append(f"{fichero.relative_to(_raiz_del_repo())}:{nodo.lineno}")
+    assert sin_codificacion == []

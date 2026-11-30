@@ -1,6 +1,5 @@
 """One search of TriGen: the selection by groups, one generation, the record of the best
 triclusters evaluated, the children not evaluated again, and the run as a whole."""
-import math
 from collections import Counter
 
 import pytest

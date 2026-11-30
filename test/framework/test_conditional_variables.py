@@ -7,9 +7,9 @@ import pytest
 
 from metagen.framework import Domain
 from metagen.framework.rng import set_seed
-from metagen.metaheuristics import (GA, SA, SSGA, HillClimbing, KernelTPE, Memetic,
-                                    ProbabilisticCVOA, RandomSearch, StrainProperties,
-                                    TabuSearch, TPE, cvoa_launcher)
+from metagen.metaheuristics import (GA, SSGA, Memetic,
+                                    ProbabilisticCVOA, StrainProperties,
+                                    cvoa_launcher)
 from metagen.metaheuristics.cvoa.cvoa import CVOA
 from metagen.metaheuristics.genetic.genetic_tools import GAConnector
 from metagen.metaheuristics.tools import solution_class

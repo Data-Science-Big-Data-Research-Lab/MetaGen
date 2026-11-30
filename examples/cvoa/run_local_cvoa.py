@@ -1,5 +1,5 @@
 from metagen.framework import Solution
-from metagen.logging.metagen_logger import metagen_logger, set_metagen_logger_level, DETAILED_INFO
+from metagen.logging.metagen_logger import set_metagen_logger_level, DETAILED_INFO
 from metagen.metaheuristics import cvoa_launcher
 from metagen.metaheuristics.cvoa.common_tools import StrainProperties
 from examples.problems.dispatcher import problem_dispatcher   # run from the repository root
@@ -14,7 +14,7 @@ def main():
 
     set_metagen_logger_level(DETAILED_INFO)
 
-    print(f"Running CVOA")
+    print("Running CVOA")
 
     solution: Solution = cvoa_launcher([strain1, strain2, strain3], domain, fitness)
 

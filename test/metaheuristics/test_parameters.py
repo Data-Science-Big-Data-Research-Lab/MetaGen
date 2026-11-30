@@ -164,8 +164,7 @@ def test_the_file_log_is_written_once_however_many_times_it_is_asked_for(tmp_pat
 
 import inspect
 
-from metagen.metaheuristics import (SA, TPE, GaussianProcessSearch, Metaheuristic, Racing, RandomSearch,
-                                    TabuSearch)
+from metagen.metaheuristics import (SA, TPE, GaussianProcessSearch, Metaheuristic, Racing)
 
 #: The options of a run, which every metaheuristic takes as Metaheuristic does.
 _COMMON = ("distributed", "log_dir", "seed", "distribution_model", "checkpoint", "checkpoint_every", "history",

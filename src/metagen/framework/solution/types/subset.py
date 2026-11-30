@@ -60,7 +60,7 @@ class Subset(BaseType):
         :raises ValueError: if it is not.
         """
         if not self.get_definition().check_value(value):
-            _, elements, min_size, max_size = self.get_definition().get_attributes()
+            _, _, min_size, max_size = self.get_definition().get_attributes()
             raise ValueError(f"The value {value!r} must hold between {min_size} and {max_size} "
                              f"distinct elements of the subset's elements.")
 

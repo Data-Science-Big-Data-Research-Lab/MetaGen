@@ -25,7 +25,7 @@ from metagen.metaheuristics.base import Metaheuristic
 from metagen.metaheuristics.genetic.genetic_tools import GASolution
 from metagen.metaheuristics.trigen.fitness import TriclusterFitness
 from metagen.metaheuristics.trigen.population import DataHierarchy, Sizes, exact_floor, initial_population
-from metagen.metaheuristics.trigen.shape import CubeShape, Shape, tricluster_domain  # noqa: F401
+from metagen.metaheuristics.trigen.shape import CubeShape, Shape
 from metagen.triclustering import Tricluster
 
 

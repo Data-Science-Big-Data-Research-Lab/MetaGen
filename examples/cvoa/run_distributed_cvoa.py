@@ -1,7 +1,7 @@
 import ray
 
 from metagen.framework import Solution
-from metagen.logging.metagen_logger import metagen_logger, set_metagen_logger_level, DETAILED_INFO
+from metagen.logging.metagen_logger import set_metagen_logger_level, DETAILED_INFO
 from metagen.metaheuristics.cvoa import distributed_cvoa_launcher
 
 from metagen.metaheuristics.cvoa.common_tools import StrainProperties
@@ -18,11 +18,11 @@ def main():
 
     set_metagen_logger_level(DETAILED_INFO)
 
-    print(f"Running distributed CVOA")
+    print("Running distributed CVOA")
 
     ray.init(num_cpus=4)
 
-    solution: Solution = distributed_cvoa_launcher([strain1, strain2], domain, fitness)
+    solution: Solution = distributed_cvoa_launcher([strain1, strain2, strain3], domain, fitness)
 
     print(f" ----- Best solution found: {solution}")
 

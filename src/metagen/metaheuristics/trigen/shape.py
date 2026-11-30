@@ -411,7 +411,7 @@ class PrismShape(Shape):
         return prism(pixels, random_window(times, rng.randint(*sizes[2])))
 
     def hierarchical(self, hierarchy: DataHierarchy, sizes: Sizes) -> Tricluster:
-        rows, columns, times = (len(levels) for levels in hierarchy.levels)
+        rows, columns, _ = (len(levels) for levels in hierarchy.levels)
         rng = get_rng()
         window = hierarchy.draw(2, rng.randint(*sizes[2]), window=True)
         if hierarchy.cells is not None:

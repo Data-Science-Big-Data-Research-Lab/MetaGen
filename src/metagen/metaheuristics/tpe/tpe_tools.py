@@ -52,7 +52,7 @@ def _on_grid(value: float, low: float, high: float, step: float | None) -> float
 
 
 def sample_from_values(tpe_type, best_values, worst_values):
-    _, min_value, max_value, step = tpe_type.get_definition().get_attributes()
+    _, min_value, max_value, _ = tpe_type.get_definition().get_attributes()
     if tpe_type.get_definition().log:
         # On a logarithmic scale the model is fitted and sampled on the logarithms.
         drawn = np.exp(_sample(np.log(tpe_type.value), np.log(best_values), np.log(worst_values),

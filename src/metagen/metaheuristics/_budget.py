@@ -147,7 +147,7 @@ class _Budget:
         if self.history_file is not None:
             directory = os.path.dirname(os.path.abspath(self.history_file))
             os.makedirs(directory, exist_ok=True)
-            with open(self.history_file, "a") as handle:
+            with open(self.history_file, "a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record) + "\n")
 
     def _trim_history_file(self) -> None:
@@ -157,8 +157,8 @@ class _Budget:
         """
         if self.history_file is None or not os.path.exists(self.history_file):
             return
-        with open(self.history_file) as handle:
+        with open(self.history_file, encoding="utf-8") as handle:
             kept = [line for line in handle
                     if line.strip() and json.loads(line)["iteration"] < self.current_iteration]
-        with open(self.history_file, "w") as handle:
+        with open(self.history_file, "w", encoding="utf-8") as handle:
             handle.writelines(kept)

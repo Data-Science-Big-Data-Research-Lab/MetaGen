@@ -7,8 +7,7 @@ metaheuristic is built.
 import pytest
 
 from metagen.framework import Domain
-from metagen.metaheuristics import (GA, SA, SSGA, TPE, GAConnector, HillClimbing, KernelTPE, Memetic,
-                                    RandomSearch, TabuSearch)
+from metagen.metaheuristics import (SA, GAConnector, KernelTPE, RandomSearch)
 from conftest import ALGORITHMS, GENETIC
 
 OPTIMUM = {"x": 1.25, "y": -0.5}
