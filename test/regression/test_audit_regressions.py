@@ -4366,3 +4366,49 @@ def test_f88_el_paquete_gp_lleva_la_licencia_de_optuna():
     assert ("The above copyright notice and this permission notice shall be included in all copies or "
             "substantial portions of the Software.") in texto
     assert "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND" in texto
+
+
+# --------------------------------------------------------------------------------
+# F-84: la cache `_points` de GaussianProcessSearch entraba en el checkpoint y en la
+# descripcion de la configuracion (AUD-001 de la auditoria cientifica del 30 de noviembre
+# de 2026).
+# --------------------------------------------------------------------------------
+
+def test_f84_gp_continua_desde_el_checkpoint_de_un_segundo_run(tmp_path):
+    """F-84: `_reset_run_state` describe la configuracion antes de que GaussianProcessSearch
+    vacie su cache `_points`, que no estaba en `_NOT_CHECKPOINTED`. En un segundo `run()` del
+    mismo objeto la descripcion llevaba la cache del primero, y un objeto nuevo con la misma
+    configuracion rechazaba el checkpoint: «belongs to another run: _points differ»."""
+    import pickle
+
+    from metagen.metaheuristics import GaussianProcessSearch
+
+    def dominio():
+        d = Domain()
+        d.define_real("x", -5.0, 5.0)
+        d.define_real("y", -5.0, 5.0)
+        return d
+
+    def fitness(solucion):
+        return solucion["x"] ** 2 + solucion["y"] ** 2
+
+    ruta = str(tmp_path / "gp.ckpt")
+    parametros = dict(max_iterations=6, population_size=5, seed=1, checkpoint=ruta)
+    primero = GaussianProcessSearch(dominio(), fitness, **parametros)
+    primero.run()
+    assert not os.path.exists(ruta)  # una ejecucion que termina borra su checkpoint
+    llamadas = []
+
+    def se_corta(solucion):
+        llamadas.append(1)
+        if len(llamadas) == 8:
+            primero.request_stop()
+        return fitness(solucion)
+
+    primero.fitness_function = se_corta
+    primero.run()
+    with open(ruta, "rb") as fichero:
+        assert "_points" not in pickle.load(fichero)["algorithm"]
+    reanudado = GaussianProcessSearch(dominio(), fitness, **parametros).run()
+    sin_pausa = GaussianProcessSearch(dominio(), fitness, max_iterations=6, population_size=5, seed=1).run()
+    assert reanudado.get_fitness() == sin_pausa.get_fitness()
