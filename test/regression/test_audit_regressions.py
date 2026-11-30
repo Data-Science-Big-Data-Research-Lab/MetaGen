@@ -4320,3 +4320,29 @@ def test_f87_gp_no_construye_la_rejilla_de_un_entero_de_rango_amplio():
         tracemalloc.stop()
     assert pico < 50 * 2 ** 20, f"pico de {pico / 2 ** 20:.0f} MB"
 
+
+# --------------------------------------------------------------------------------
+# P-14: un ajuste fallido del proceso gaussiano no dejaba rastro (AUD-011 de la auditoria
+# cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_p14_un_ajuste_fallido_del_proceso_gaussiano_avisa(monkeypatch, caplog):
+    """P-14: si el ajuste de los parametros del nucleo fallaba, `fit_regressor` seguia con los
+    parametros por defecto sin registrar nada, y la busqueda perdia calidad de modelo sin que se
+    supiera."""
+    import logging
+
+    import numpy as np
+
+    from metagen.metaheuristics.gp import regressor as modulo
+
+    def falla(self, deterministic=False, gtol=1e-2):
+        raise RuntimeError("ajuste forzado a fallar")
+
+    monkeypatch.setattr(modulo.GaussianProcessRegressor, "fit", falla)
+    X = np.random.default_rng(0).random((6, 2))
+    y = X.sum(axis=1)
+    with caplog.at_level(logging.WARNING, logger="metagen_logger"):
+        ajustado = modulo.fit_regressor(X, y, np.zeros(2, dtype=bool))
+    assert ajustado.kernel_scale == 1.0
+    assert any("ajuste forzado a fallar" in registro.getMessage() for registro in caplog.records)
