@@ -21,6 +21,8 @@ import numpy as np
 from scipy.linalg import cho_solve, solve_triangular
 from scipy.optimize import minimize
 
+from metagen.logging.metagen_logger import metagen_logger
+
 # The Gaussian process regressor of Optuna 5.1.0 (optuna/_gp/gp.py and optuna/_gp/prior.py, MIT
 # License, Copyright (c) 2018 Preferred Networks, Inc.), written on NumPy and SciPy with the
 # gradients by hand where Optuna takes them from PyTorch: a Matérn 5/2 kernel with one length
@@ -204,7 +206,9 @@ def fit_regressor(X: np.ndarray, y: np.ndarray, is_categorical: np.ndarray,
 
     try:
         return default().fit(deterministic)
-    except RuntimeError:
+    except RuntimeError as error:
+        # Optuna says so too, at the level of a warning.
+        metagen_logger.warning(f"The fit of the Gaussian process failed ({error}): its default parameters are used.")
         regressor = default()
         regressor._cache()
         return regressor

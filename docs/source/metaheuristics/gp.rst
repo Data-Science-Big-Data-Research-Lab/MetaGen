@@ -22,7 +22,8 @@ Fitting the process costs more as the solutions grow, with the cube of their num
 thousands of evaluations |kernel_tpe| or a population-based metaheuristic suit better. The process
 runs many operations on small matrices; when ``threadpoolctl`` is installed (it comes with
 scikit-learn), they run on one thread of the linear algebra library, which is faster for matrices
-of that size.
+of that size. The limit holds for the whole process while a solution is being proposed, and not
+while the fitness function runs.
 
 .. code-block:: python
 
