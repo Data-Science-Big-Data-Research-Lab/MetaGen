@@ -414,12 +414,12 @@ def compute_n_infected_travel_distance(domain: Domain, strain_properties: Strain
     # ** 1. Determine the number of infections. **
     if carrier in superspreaders:
         # If the current individual is superspreader the number of infected ones will be in
-        # (MIN_SUPERSPREADING_RATE, MAX_SUPERSPREADING_RATE)
+        # [min_superspreading_rate, max_superspreading_rate]
         n_infected = get_rng().randint(strain_properties.min_superspreading_rate,
                                     strain_properties.max_superspreading_rate)
     else:
         # If the current individual is common the number of infected ones will be in
-        # (0, MAX_SUPERSPREADING_RATE)
+        # [0, spreading_rate]
         n_infected = get_rng().randint(0, strain_properties.spreading_rate)
 
     # ** 2. Determine the travel distance. **

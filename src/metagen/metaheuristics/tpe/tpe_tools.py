@@ -111,15 +111,21 @@ def _sample(current, best_values, worst_values, min_value, max_value):
 
 class TPEInteger(types.Integer):
     """
-    The Integer class inherits from the BaseType class and represents an integer variable.
+    The integer type TPE resamples: a new value comes from the normal density fitted to its
+    values in the best reference solutions or from the one fitted to its values in the rest.
 
-    :param definition: An instance of `IntegerDefinition` class representing the definition of the categorical variable.
+    :param definition: The definition of the integer variable.
     :type definition: `IntegerDefinition`
     """
 
     def resample(self, best_values, worst_values):
         """
-        Modify the value of this Integer instance to a random category from its definition.
+        Draw a new value from the model of the best solutions or from that of the rest,
+        clipped to the range and placed on the grid of the step; a value drawn uniformly over
+        the range when the model cannot give one.
+
+        :param best_values: The values of the variable in the best reference solutions.
+        :param worst_values: Its values in the rest of them.
         """
         _, min_value, max_value, step = self.get_definition().get_attributes()
 
@@ -140,11 +146,20 @@ class TPEInteger(types.Integer):
 
 class TPEReal(types.Real):
     """
+    The real type TPE resamples, as :py:class:`TPEInteger` does for an integer.
 
+    :param definition: The definition of the real variable.
+    :type definition: `RealDefinition`
     """
 
     def resample(self, best_values, worst_values):
         """
+        Draw a new value from the model of the best solutions or from that of the rest,
+        clipped to the range and placed on the grid of the step, if it has one; a value drawn
+        uniformly over the range when the model cannot give one.
+
+        :param best_values: The values of the variable in the best reference solutions.
+        :param worst_values: Its values in the rest of them.
         """
         best_values = [val.value for val in best_values]
         worst_values = [val.value for val in worst_values]
@@ -159,11 +174,20 @@ class TPEReal(types.Real):
 
 class TPECategorical(types.Categorical):
     """
+    The categorical type TPE resamples: a new category comes from the categories of the best
+    reference solutions.
 
+    :param definition: The definition of the categorical variable.
+    :type definition: `CategoricalDefinition`
     """
 
     def resample(self, best_values, worst_values):
         """
+        Take one of the categories of the best solutions, each with its frequency among them;
+        when they all share one, a category drawn uniformly from the definition.
+
+        :param best_values: The values of the variable in the best reference solutions.
+        :param worst_values: Its values in the rest of them, not used.
         """
         best_values = [val.value for val in best_values]
         _, categories = self.get_definition().get_attributes()

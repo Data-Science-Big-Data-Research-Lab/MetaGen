@@ -25,25 +25,25 @@ from metagen.metaheuristics._parameters import require_alteration, require_integ
 from metagen.framework.rng import get_rng
 
 
-def calculate_exploration_rate(best_solution_fitness: float, neighbor_fitness: float,
-                               initial_temp: float) -> float:
+def calculate_exploration_rate(current_fitness: float, neighbor_fitness: float,
+                               temperature: float) -> float:
     """
     Calculate the exploration rate for simulated annealing using the Metropolis criterion.
 
     The exploration rate determines the probability of accepting a worse solution
     based on the current temperature and the difference in fitness values.
 
-    :param best_solution_fitness: Fitness of the current best solution
-    :type best_solution_fitness: float
+    :param current_fitness: Fitness of the current solution
+    :type current_fitness: float
     :param neighbor_fitness: Fitness of the neighbor solution being considered
     :type neighbor_fitness: float
-    :param initial_temp: Current temperature in the annealing process
-    :type initial_temp: float
+    :param temperature: Current temperature in the annealing process
+    :type temperature: float
     :return: Probability of accepting the neighbor solution
     :rtype: float
     """
     MAX_EXPONENT = 700  # This is a safe value to avoid overflow in most cases
-    exponent_value = (best_solution_fitness - neighbor_fitness) / initial_temp
+    exponent_value = (current_fitness - neighbor_fitness) / temperature
     exponent_value = max(min(exponent_value, MAX_EXPONENT), -MAX_EXPONENT)
     return math.exp(exponent_value)
 

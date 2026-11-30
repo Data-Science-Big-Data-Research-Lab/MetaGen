@@ -4564,3 +4564,31 @@ def test_p13_donde_la_varianza_se_recorta_su_gradiente_es_cero():
     recortada = varianza == 0.0
     assert recortada.any()
     assert (gradiente[recortada] == 0.0).all()
+
+
+# --------------------------------------------------------------------------------
+# P-15: docstrings vacias o que describian otra cosa (AUD-012 de la auditoria cientifica del
+# 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_p15_las_docstrings_describen_lo_que_hace_cada_tipo():
+    """P-15: los tipos de TPE tenian docstrings vacias o copiadas de otra clase («to a random
+    category» en un entero), la de `Integer`, que se publica, hablaba de una variable categorica,
+    y los parametros de `calculate_exploration_rate` se llamaban como lo que no reciben."""
+    import inspect
+
+    from metagen.framework.solution.types.integer import Integer
+    from metagen.framework.solution.types.real import Real
+    from metagen.metaheuristics.simulated_annealing.simulated_annealing import calculate_exploration_rate
+    from metagen.metaheuristics.tpe.tpe_tools import TPECategorical, TPEInteger, TPEReal
+
+    for objeto in (TPEInteger, TPEReal, TPECategorical, TPEInteger.resample, TPEReal.resample,
+                   TPECategorical.resample):
+        assert (inspect.getdoc(objeto) or "").strip(), objeto
+    assert "categor" not in inspect.getdoc(TPEInteger).lower()
+    assert "categor" not in inspect.getdoc(TPEInteger.resample).lower()
+    assert "categorical" not in inspect.getdoc(Integer.__init__)
+    # La de `Real`, que tambien se publica, decia lo mismo; el auditor no la vio.
+    assert "categorical" not in inspect.getdoc(Real.__init__)
+    assert list(inspect.signature(calculate_exploration_rate).parameters) == [
+        "current_fitness", "neighbor_fitness", "temperature"]

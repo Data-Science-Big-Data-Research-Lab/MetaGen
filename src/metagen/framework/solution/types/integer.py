@@ -31,7 +31,7 @@ class Integer(BaseType):
         """
         The Integer class inherits from the BaseType class and represents an integer variable.
 
-        :param definition: An instance of `IntegerDefinition` class representing the definition of the categorical variable.
+        :param definition: An instance of `IntegerDefinition` class representing the definition of the integer variable.
         :type definition: `IntegerDefinition`
         """
 

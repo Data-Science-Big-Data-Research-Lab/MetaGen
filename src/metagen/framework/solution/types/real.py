@@ -31,7 +31,7 @@ class Real(BaseType):
         """
         The Real class inherits from the BaseType class and represents a Real variable.
 
-        :param definition: An instance of `RealDefinition` class representing the definition of the categorical variable.
+        :param definition: An instance of `RealDefinition` class representing the definition of the real variable.
         :type definition: `RealDefinition`
         """
         super(Real, self).__init__(definition, connector)
