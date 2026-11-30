@@ -65,8 +65,8 @@ import pytest
 
 from metagen.framework import Domain, Solution
 from metagen.framework.rng import set_seed
-from metagen.metaheuristics import (GA, SA, SSGA, TPE, KernelTPE, GAConnector, HillClimbing, TabuSearch,
-                                    Memetic, RandomSearch)
+from metagen.metaheuristics import (GA, SA, SSGA, TPE, KernelTPE, GAConnector, GaussianProcessSearch, HillClimbing,
+                                    TabuSearch, Memetic, RandomSearch)
 
 SEEDS = tuple(range(10))
 
@@ -75,7 +75,8 @@ SEEDS = tuple(range(10))
 # broken one at 0-4, so anything in between is a signal rather than noise.
 REQUIRED_WINS = 7
 
-ALGORITHMS = ("RandomSearch", "SA", "HillClimbing", "TabuSearch", "GA", "SSGA", "TPE", "KernelTPE", "Memetic")
+ALGORITHMS = ("RandomSearch", "SA", "HillClimbing", "TabuSearch", "GA", "SSGA", "TPE", "KernelTPE", "Memetic",
+              "GaussianProcessSearch")
 
 
 def _sphere(x: float, y: float) -> float:
@@ -325,6 +326,11 @@ def _build(name: str, problem: _Problem, fitness, seed: int, log_dir: str):
         return Memetic(problem.domain(GAConnector()), fitness, population_size=10,
                        max_iterations=15, neighbor_population_size=3, seed=seed,
                        log_dir=log_dir)
+    if name == "GaussianProcessSearch":
+        # 50 evaluations: every iteration fits a process to all of them and searches its
+        # acquisition, about a minute for the eleven problems and ten seeds.
+        return GaussianProcessSearch(problem.domain(), fitness, population_size=10, max_iterations=40,
+                                     seed=seed, log_dir=log_dir)
     raise ValueError(f"unknown algorithm: {name}")
 
 
@@ -424,6 +430,12 @@ _TABU = ("TabuSearch accepts a worsening move by design, and on deceptive Schwef
          "the middle and the corner where the global one sits: 6 of 10 against random "
          "sampling, the same tie HillClimbing scores there. Measured over the tabu radius "
          "as well, 0.02 to 0.10 and none: the cell does not move")
+_GP = ("GaussianProcessSearch on 50 evaluations models the whole function with a smooth "
+       "process. Rastrigin oscillates faster than ten random points and forty iterations "
+       "resolve: over thirty seeds it beats random sampling in 20, one short of the "
+       "threshold, and on the ten seeds here it reads 4 of 10. Schwefel is deceptive: 12 of "
+       "30, and the Gaussian process of Optuna beats random sampling there in 20 seeds of 30 "
+       "on twice the evaluations")
 _TPE = ("TPE models each variable on its own, which suits a separable bowl. Rosenbrock "
         "couples x and y along a curved valley, Rastrigin oscillates faster than the "
         "model resolves and Schwefel is deceptive: 15 iterations of an independent "
@@ -441,14 +453,14 @@ _IMPROVES_ON_ITS_START = {
 }
 
 _BEATS_RANDOM = {
-    **{("Rastrigin", n): r for n, r in (("SSGA", _SSGA), ("TPE", _TPE))},
+    **{("Rastrigin", n): r for n, r in (("SSGA", _SSGA), ("TPE", _TPE), ("GaussianProcessSearch", _GP))},
     **{("Rosenbrock", n): r for n, r in (("SA", _SA), ("SSGA", _SSGA), ("TPE", _TPE),
                                          ("GA", _GA_ROSENBROCK))},
     **{("Zakharov", n): r for n, r in (("SSGA", _SSGA_ZAKHAROV),)},
     **{("Griewank", n): r for n, r in (("SSGA", _SSGA),)},
     **{("Schwefel", n): r for n, r in (("SA", _SA), ("SSGA", _SSGA),
                                        ("TPE", _TPE), ("HillClimbing", _DECEPTIVE),
-                                       ("TabuSearch", _TABU))},
+                                       ("TabuSearch", _TABU), ("GaussianProcessSearch", _GP))},
     **{("Polynomial", n): r for n, r in (("SSGA", _POLYNOMIAL_SSGA),)},
 }
 

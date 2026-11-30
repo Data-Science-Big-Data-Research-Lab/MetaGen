@@ -24,6 +24,7 @@ from metagen.metaheuristics.simulated_annealing import SA
 from metagen.metaheuristics.hill_climbing import HillClimbing
 from metagen.metaheuristics.tabu_search import TabuSearch
 from metagen.metaheuristics.tpe import TPE, KernelTPE
+from metagen.metaheuristics.gp import GaussianProcessSearch
 from metagen.metaheuristics.random_search import RandomSearch
 from metagen.metaheuristics.memetic import Memetic
 from metagen.metaheuristics.trigen import TriGen, TriGenGA, TriGenResult, TriclusterFitness
@@ -44,7 +45,8 @@ _renamed_modules.install()
 # metagen.framework, metagen.framework.domain, metagen.framework.solution,
 # metagen.triclustering, metagen.triclustering.data, metagen.reporting or metagen.logging,
 # may move between releases. The documentation imports from nowhere else.
-__all__ = ["RandomSearch", "GA", "SSGA", "SA", "HillClimbing", "TabuSearch", "TPE", "KernelTPE", "Memetic",
+__all__ = ["RandomSearch", "GA", "SSGA", "SA", "HillClimbing", "TabuSearch", "TPE", "KernelTPE", "GaussianProcessSearch",
+           "Memetic",
            "CVOA", "ProbabilisticCVOA", "StrainProperties", "cvoa_launcher",
            "TriGen", "TriGenGA", "TriGenResult", "TriclusterFitness", "trigen_report", "prism_parts",
            "Racing", "GammaConfig", "Metaheuristic", "GAConnector", "GASolution", "GAStructure", "GAInteger", "GAReal",

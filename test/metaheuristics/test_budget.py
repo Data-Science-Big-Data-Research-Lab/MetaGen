@@ -9,8 +9,8 @@ import time
 import pytest
 
 from metagen.framework import Domain
-from metagen.metaheuristics import (GA, SA, SSGA, TPE, GAConnector, HillClimbing, KernelTPE, Memetic,
-                                    RandomSearch, TabuSearch)
+from metagen.metaheuristics import (GA, SA, SSGA, TPE, GAConnector, GaussianProcessSearch, HillClimbing, KernelTPE,
+                                    Memetic, RandomSearch, TabuSearch)
 from conftest import ALGORITHMS, GENETIC
 
 
@@ -174,7 +174,7 @@ def test_a_budget_that_is_not_one_is_refused(arguments):
 
 NO_HORIZON = [RandomSearch, GA, SSGA, HillClimbing, TabuSearch, Memetic]
 DEFAULTS = {RandomSearch: 20, GA: 50, SSGA: 50, SA: 20, HillClimbing: 20, TabuSearch: 20, TPE: 50,
-            KernelTPE: 100, Memetic: 20}
+            KernelTPE: 100, Memetic: 20, GaussianProcessSearch: 100}
 
 
 def _iterations_of(run) -> object:
