@@ -4538,3 +4538,29 @@ def test_f89_los_cuadernos_del_benchmark_no_usan_nombres_sin_definir(cuaderno):
                  if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)
                  and nodo.func.attr == "roll" and len(nodo.args) + len(nodo.keywords) < 2]
     assert sin_shift == []
+
+
+# --------------------------------------------------------------------------------
+# P-13: la varianza posterior del proceso gaussiano se recortaba a cero pero su gradiente no
+# (AUD-009 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_p13_donde_la_varianza_se_recorta_su_gradiente_es_cero():
+    """P-13: `posterior` recorta a cero una varianza que el redondeo deja negativa, pero devolvia
+    el gradiente de la varianza sin recortar, que la adquisicion dividia por 2e-12. No se ha visto
+    pasar con el codigo del paquete, asi que el test fuerza el caso: con la Cholesky a la mitad, la
+    varianza sale negativa en los puntos observados."""
+    import numpy as np
+
+    from metagen.metaheuristics.gp.regressor import fit_regressor
+
+    generador = np.random.default_rng(0)
+    X = generador.random((8, 2))
+    y = np.sin(3.0 * X).sum(axis=1)
+    y = (y - y.mean()) / y.std()
+    regresor = fit_regressor(X, y, np.zeros(2, dtype=bool), deterministic=True)
+    regresor._cholesky = regresor._cholesky * 0.5
+    _, varianza, _, gradiente = regresor.posterior(X, np.arange(2))
+    recortada = varianza == 0.0
+    assert recortada.any()
+    assert (gradiente[recortada] == 0.0).all()

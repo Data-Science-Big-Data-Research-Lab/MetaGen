@@ -134,6 +134,7 @@ class GaussianProcessRegressor:
         # V = covariance @ inverse(C), from C = L L^T.
         solved = solve_triangular(self._cholesky, covariance.T, lower=True)  # L^-1 k^T, (n, m)
         variance = self.kernel_scale - np.einsum("nm,nm->m", solved, solved)
+        clipped = variance < 0.0
         variance = np.maximum(variance, 0.0)
         if gradient_on is None:
             return mean, variance, None, None
@@ -144,6 +145,10 @@ class GaussianProcessRegressor:
         dk = factor * differences  # (m, n, c)
         mean_gradient = np.einsum("mnc,n->mc", dk, self._alpha)
         variance_gradient = -2.0 * np.einsum("mnc,mn->mc", dk, weighted)
+        # Where the variance came out below zero from rounding, the clipped variance is flat: its
+        # gradient is zero there, as the clamp of PyTorch gives it in Optuna (P-13). Without this
+        # the acquisition divided the gradient of the unclipped variance by 2e-12.
+        variance_gradient[clipped] = 0.0
         return mean, variance, mean_gradient, variance_gradient
 
     def _loss(self, raw: np.ndarray, deterministic: bool) -> Tuple[float, np.ndarray]:
