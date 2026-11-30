@@ -6,7 +6,8 @@ regressor.py, acquisition.py and gaussian_process_search.py) is a translation to
 of parts of Optuna 5.1.0 (https://github.com/optuna/optuna): optuna/_gp/gp.py, prior.py, acqf.py,
 optim_mixed.py and search_space.py, and optuna/samplers/_gp/sampler.py. Those parts are
 distributed under the license of Optuna, which follows. The rest of MetaGen is distributed under
-the GNU General Public License, version 3 or later (see LICENSE).
+the GNU General Public License, version 3 or later (see LICENSE). The same notice is in
+src/metagen/metaheuristics/gp/__init__.py, so that it goes with every copy of the package.
 
 MIT License
 

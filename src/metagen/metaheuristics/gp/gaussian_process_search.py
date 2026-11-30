@@ -123,7 +123,7 @@ class GaussianProcessSearch(Metaheuristic):
         best_solution = search.run()
     """
     # A port of the GPSampler of Optuna 5.1.0 (optuna/samplers/_gp/sampler.py, MIT License,
-    # Copyright (c) 2018 Preferred Networks, Inc.; its license is in licenses/Optuna-MIT.txt) to NumPy
+    # Copyright (c) 2018 Preferred Networks, Inc.; its license is in __init__.py) to NumPy
     # and SciPy, without PyTorch: same
     # kernel, priors, standardization, acquisition and optimizer of the acquisition, checked
     # against it on the same data (metagen-auditoria/mediciones/comparativa). It fits from every

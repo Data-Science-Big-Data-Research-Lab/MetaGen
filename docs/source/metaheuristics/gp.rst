@@ -11,7 +11,7 @@ hyperparameters (Snoek et al., 2012). Every evaluation informs the next, which m
 choice when each evaluation is expensive, such as training a model, and the budget is a few dozen
 or a few hundred evaluations. The priors of the process and the search of the acquisition follow
 the Gaussian process sampler of Optuna (Akiba et al., 2019), written on NumPy and SciPy; that part
-of the code keeps the license of Optuna, in ``licenses/Optuna-MIT.txt``.
+of the code keeps the license of Optuna, which goes with it in the package ``metagen.metaheuristics.gp``.
 
 The whole domain becomes a unit cube: integers and numbers with a step are searched on their grid,
 and on a logarithmic scale when their definition says so; a categorical variable is one dimension

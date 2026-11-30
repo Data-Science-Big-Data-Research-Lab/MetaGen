@@ -27,7 +27,7 @@ from metagen.metaheuristics.gp.regressor import GaussianProcessRegressor
 
 # The logarithm of the expected improvement and how it is maximized over a mixed space follow
 # optuna/_gp/acqf.py and optuna/_gp/optim_mixed.py of Optuna 5.1.0 (MIT License, Copyright (c)
-# 2018 Preferred Networks, Inc.; its license is in licenses/Optuna-MIT.txt): 2048 points of a
+# 2018 Preferred Networks, Inc.; its license is in __init__.py): 2048 points of a
 # scrambled Sobol sequence, the best of them,
 # the best observed point and others picked by roulette as the starts of a local search that
 # alternates L-BFGS-B on the continuous dimensions, scaled by their length scales, with a search

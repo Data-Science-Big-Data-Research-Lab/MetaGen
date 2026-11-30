@@ -32,7 +32,7 @@ from metagen.framework.solution.types import Structure
 # numbers (half a step of margin on each side of a grid, logarithm on a logarithmic scale), the
 # index of a category on a dimension of its own and the sampling of the cube with a scrambled
 # Sobol sequence follow optuna/_gp/search_space.py of Optuna 5.1.0 (MIT License, Copyright (c)
-# 2018 Preferred Networks, Inc.; its license is in licenses/Optuna-MIT.txt). What Optuna has no
+# 2018 Preferred Networks, Inc.; its license is in __init__.py). What Optuna has no
 # counterpart for is MetaGen's own: groups,
 # structures, the length of a dynamic structure, conditional variables and subsets.
 
