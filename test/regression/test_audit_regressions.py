@@ -4500,3 +4500,41 @@ def test_f86_la_actividad_vectorizada_es_la_de_cada_dimension():
             puntos = disposicion.sample(8, generador)
             puntos += generador.normal(0.0, 0.3, puntos.shape) * ~disposicion.is_categorical
             assert (disposicion.active(puntos) == por_dimension(disposicion, puntos)).all()
+
+
+# --------------------------------------------------------------------------------
+# F-89: los dos cuadernos del benchmark del articulo no se ejecutaban enteros por tres
+# celdas de prueba sueltas al final (AUD-006 de la auditoria cientifica del 30 de
+# noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("cuaderno", ["experimentation.ipynb", "experimentation_ml.ipynb"])
+def test_f89_los_cuadernos_del_benchmark_no_usan_nombres_sin_definir(cuaderno):
+    """F-89: detras de las celdas que dan las tablas y figuras quedaban tres celdas de prueba:
+    `np.roll` sin `shift` (TypeError) y `moving_average`, que no estaba definida en ningun sitio
+    (NameError), asi que «ejecutar todo» se paraba. Los cuadernos necesitan Optuna e Hyperopt y
+    escriben ficheros, asi que no se ejecutan aqui: se leen."""
+    import ast
+    import builtins
+    import json
+    import symtable
+
+    celdas = json.loads((_raiz_del_repo() / "benchmark" / cuaderno).read_text(encoding="utf-8"))["cells"]
+    codigo = "\n\n".join("".join(celda["source"]) for celda in celdas if celda["cell_type"] == "code")
+    tabla = symtable.symtable(codigo, cuaderno, "exec")
+    definidos = {simbolo.get_name() for simbolo in tabla.get_symbols()
+                 if simbolo.is_assigned() or simbolo.is_imported()} | set(dir(builtins))
+
+    def sin_definir(tabla):
+        for simbolo in tabla.get_symbols():
+            leido_de_fuera = simbolo.is_global() or tabla.get_type() == "module"
+            if simbolo.is_referenced() and leido_de_fuera and simbolo.get_name() not in definidos:
+                yield simbolo.get_name()
+        for hija in tabla.get_children():
+            yield from sin_definir(hija)
+
+    assert sorted(set(sin_definir(tabla))) == []
+    sin_shift = [nodo.lineno for nodo in ast.walk(ast.parse(codigo))
+                 if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)
+                 and nodo.func.attr == "roll" and len(nodo.args) + len(nodo.keywords) < 2]
+    assert sin_shift == []
