@@ -57,7 +57,9 @@ Path = Tuple[Union[str, int, _Length], ...]
 
 #: What a dimension holds when its variable is not part of the solution: a conditional variable
 #: whose condition does not hold, or a position past the length of a dynamic structure. Two
-#: solutions that both leave it out are at no distance on it; one that has it is at some.
+#: solutions that both leave it out are at no distance on it. A category that is there always
+#: differs from the neutral one; a number in the middle of its range is at no distance from it,
+#: and the dimension that decides whether the variable is there tells the two apart.
 NEUTRAL_NUMERIC = 0.5
 NEUTRAL_CATEGORICAL = -1.0
 
@@ -117,14 +119,37 @@ class Slot:
             numbers = (numbers - self.low + 0.5 * self.step) // self.step * self.step + self.low
         return np.clip(numbers, self.low, self.high)
 
-    def choices(self) -> np.ndarray:
-        """The values a discrete dimension can take, normalized, in increasing order."""
+    # A discrete dimension is searched through its grid without building it: an integer in
+    # [0, 2**31 - 1] has two thousand million values, and the grid built whole for every
+    # dimension at every start of the local search took the memory and never finished.
+
+    @property
+    def size(self) -> int:
+        """How many values a discrete dimension can take."""
         if self.kind == "categorical":
-            return np.arange(len(self.categories), dtype=float)
+            return len(self.categories)
         if self.kind == "element":
-            return np.array([0.0, 1.0])
-        grid = np.arange(self.low, self.high + 0.5 * self.step, self.step)
-        return self.normalize(grid)
+            return 2
+        return int(round((self.high - self.low) / self.step)) + 1
+
+    def at(self, indices: np.ndarray) -> np.ndarray:
+        """The normalized coordinates of the values of a discrete dimension at these positions of its grid."""
+        indices = np.asarray(indices, dtype=float)
+        if self.kind in ("categorical", "element"):
+            return indices
+        return self.normalize(self.low + indices * self.step)
+
+    def nearest(self, coordinate: float) -> int:
+        """The position in the grid of a discrete dimension of the value nearest to a coordinate."""
+        if self.kind in ("categorical", "element"):
+            return int(min(max(round(coordinate), 0), self.size - 1))
+        guess = int(round((float(self.unnormalize(np.array([coordinate]))[0]) - self.low) / self.step))
+        candidates = [i for i in (guess - 1, guess, guess + 1) if 0 <= i < self.size]
+        return min(candidates, key=lambda i: abs(float(self.at(np.array([i]))[0]) - coordinate))
+
+    def choices(self) -> np.ndarray:
+        """The values a discrete dimension can take, normalized, in increasing order: only for a small grid."""
+        return self.at(np.arange(self.size))
 
     def value(self, coordinate: float) -> Any:
         """What a coordinate of this slot is as a value of the domain."""
@@ -204,8 +229,8 @@ class Layout:
             _, low, high, step = definition.get_attributes()
             integer = isinstance(definition, IntegerDefinition)
             step = float(step) if step else (1.0 if integer else 0.0)
-            self._add(Slot(path, "numeric", float(low), float(high), step, bool(definition.log), integer,
-                           requires=list(requires)))
+            self._add(Slot(path, "numeric", float(low), _last_on_grid(float(low), float(high), step), step,
+                           bool(definition.log), integer, requires=list(requires)))
         elif isinstance(definition, CategoricalDefinition):
             _, categories = definition.get_attributes()
             self._add(Slot(path, "categorical", categories=list(categories), requires=list(requires)))
@@ -218,7 +243,8 @@ class Layout:
             self.permutations.append((path, list(requires)))
         elif isinstance(definition, DynamicStructureDefinition):
             _, min_length, max_length, step, _ = definition.get_attributes()
-            length = self._add(Slot(path + (LENGTH,), "length", float(min_length), float(max_length),
+            length = self._add(Slot(path + (LENGTH,), "length", float(min_length),
+                                    _last_on_grid(float(min_length), float(max_length), float(step or 1)),
                                     float(step or 1), integer=True, requires=list(requires)))
             for position in range(int(max_length)):
                 base = definition.get_base(position) if definition.is_positional() else definition.get_base()
@@ -366,6 +392,16 @@ class Layout:
         return self.canonical(points)[0]
 
 
+def _last_on_grid(low: float, high: float, step: float) -> float:
+    """The greatest value of a grid that starts at ``low`` and moves by ``step`` without passing ``high``."""
+    # Optuna's distributions bring the upper bound down to the grid. Without it the cube reached
+    # up to ``high``, which a step that does not divide the range leaves off the grid: an integer
+    # in [1, 6] with step 2 was proposed as 6 and the domain refused it, on every seed.
+    if not step:
+        return high
+    return low + math.floor((high - low) / step + 1e-9) * step
+
+
 def _resolve(solution: Solution, path: Path) -> Any:
     """What a path reaches in a solution: a variable, a structure, a group; None past a structure's end."""
     current: Any = solution
@@ -379,4 +415,3 @@ def _resolve(solution: Solution, path: Path) -> Any:
         else:
             return None
     return current
-

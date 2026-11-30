@@ -22,7 +22,7 @@ import numpy as np
 from scipy.optimize import fmin_l_bfgs_b, minimize_scalar
 from scipy.special import erfc, erfcx, log_ndtr
 
-from metagen.metaheuristics.gp.encoding import Layout
+from metagen.metaheuristics.gp.encoding import Layout, Slot
 from metagen.metaheuristics.gp.regressor import GaussianProcessRegressor
 
 # The logarithm of the expected improvement and how it is maximized over a mixed space follow
@@ -145,40 +145,43 @@ def _exhaustive_search(acquisition: LogExpectedImprovement, point: np.ndarray, v
 
 
 def _line_search(acquisition: LogExpectedImprovement, point: np.ndarray, value: float, dimension: int,
-                 grid: np.ndarray, xtol: float) -> Tuple[np.ndarray, float, bool]:
-    if len(grid) == 1:
+                 slot: Slot, xtol: float) -> Tuple[np.ndarray, float, bool]:
+    """Brent's method on the acquisition interpolated between the values of the grid of a discrete dimension."""
+    size = slot.size
+    if size == 1:
         return point, value, False
 
-    def nearest(x: float) -> int:
-        i = int(np.clip(np.searchsorted(grid, x), 1, len(grid) - 1))
-        return i - 1 if abs(x - grid[i - 1]) < abs(x - grid[i]) else i
+    def at(i: int) -> float:
+        return float(slot.at(np.array([i]))[0])
 
-    current = nearest(point[dimension])
+    current = slot.nearest(point[dimension])
     cache = {current: -value}
     probe = point.copy()
+    first, last = at(0), at(size - 1)
 
     def negative_at(i: int) -> float:
         if i not in cache:
-            probe[dimension] = grid[i]
+            probe[dimension] = at(i)
             cache[i] = -float(acquisition.values(probe[None, :])[0])
         return cache[i]
 
     def interpolated(x: float) -> float:
-        if x < grid[0] or x > grid[-1]:
+        if x < first or x > last:
             return math.inf
-        right = int(np.clip(np.searchsorted(grid, x), 1, len(grid) - 1))
-        left = right - 1
-        weight = (grid[right] - x) / (grid[right] - grid[left])
+        i = slot.nearest(x)
+        left, right = (i, i + 1) if at(i) <= x else (i - 1, i)
+        left, right = (left, right) if right < size else (size - 2, size - 1)
+        left, right = (left, right) if left >= 0 else (0, 1)
+        weight = (at(right) - x) / (at(right) - at(left))
         return weight * negative_at(left) + (1.0 - weight) * negative_at(right)
 
     eps = 1e-12
-    result = minimize_scalar(interpolated, bracket=(grid[0] - eps, grid[current], grid[-1] + eps), method="brent",
-                             tol=xtol)
-    best = nearest(float(result.x))
+    result = minimize_scalar(interpolated, bracket=(first - eps, at(current), last + eps), method="brent", tol=xtol)
+    best = slot.nearest(float(result.x))
     best_value = -negative_at(best)
     if best != current and best_value > value:
         updated = point.copy()
-        updated[dimension] = grid[best]
+        updated[dimension] = at(best)
         return updated, best_value, True
     return point, value, False
 
@@ -189,8 +192,17 @@ def _local_search(acquisition: LogExpectedImprovement, start: np.ndarray, tol: f
     layout = acquisition.layout
     continuous = layout.continuous
     discrete = list(layout.discrete)
-    choices = [layout.slots[i].choices() for i in discrete]
-    xtols = [float(np.min(np.diff(c), initial=np.inf)) / 4.0 for c in choices]
+    slots = [layout.slots[i] for i in discrete]
+    # Searched value by value: a category, or a grid of at most _EXHAUSTIVE values, whose values
+    # are listed; any other grid by a line search through it, never built. The smallest gap
+    # between two neighbors of the grid, at one of its ends on a logarithmic scale, sets when
+    # the line search stops.
+    exhaustive = [slot.categorical or slot.size <= _EXHAUSTIVE for slot in slots]
+    choices = [slot.choices() if whole else np.empty(0) for slot, whole in zip(slots, exhaustive)]
+    xtols = [math.inf if slot.size < 2 else
+             min(float(slot.at(np.array([1]))[0] - slot.at(np.array([0]))[0]),
+                 float(slot.at(np.array([slot.size - 1]))[0] - slot.at(np.array([slot.size - 2]))[0])) / 4.0
+             for slot in slots]
     point = start.copy()
     value = float(acquisition.values(point[None, :])[0])
     continuous_kind = -1
@@ -199,13 +211,13 @@ def _local_search(acquisition: LogExpectedImprovement, start: np.ndarray, tol: f
         point, value, updated = _gradient_ascent(acquisition, point, value, continuous, tol)
         if updated:
             last_changed = continuous_kind
-        for dimension, values, xtol in zip(discrete, choices, xtols):
+        for dimension, slot, whole, values, xtol in zip(discrete, slots, exhaustive, choices, xtols):
             if last_changed == dimension:
                 return point, value
-            if layout.slots[dimension].categorical or len(values) <= _EXHAUSTIVE:
+            if whole:
                 point, value, updated = _exhaustive_search(acquisition, point, value, dimension, values)
             else:
-                point, value, updated = _line_search(acquisition, point, value, dimension, values, xtol)
+                point, value, updated = _line_search(acquisition, point, value, dimension, slot, xtol)
             if updated:
                 last_changed = dimension
         if last_changed == continuous_kind:

@@ -172,3 +172,62 @@ def test_it_runs_the_same_without_threadpoolctl(monkeypatch):
     monkeypatch.setitem(sys.modules, "threadpoolctl", None)
     best = GaussianProcessSearch(domain, fitness, max_evaluations=25, seed=0).run()
     assert best.get_fitness() < 1.0
+
+
+@pytest.mark.parametrize("define", [
+    lambda domain: domain.define_integer("k", 1, 6, step=2),
+    lambda domain: domain.define_integer("k", 0, 10, step=4),
+    lambda domain: domain.define_real("k", 0.0, 1.0, step=0.3),
+], ids=["integer 1..6 step 2", "integer 0..10 step 4", "real 0..1 step 0.3"])
+def test_a_step_that_does_not_divide_the_range_proposes_values_on_the_grid(define):
+    # The upper end of the cube was the bound of the definition, off the grid when the step does
+    # not divide the range: an integer in [1, 6] with step 2 was proposed as 6 and the domain
+    # refused it, on every seed.
+    domain = Domain()
+    define(domain)
+    seen = []
+    for seed in range(4):
+        GaussianProcessSearch(domain, lambda solution: seen.append(solution["k"]) or (solution["k"] - 0.6) ** 2,
+                              max_evaluations=20, seed=seed).run()
+    core = domain.get_core()
+    assert all(core.check("k", value) for value in seen)
+
+
+def test_a_dynamic_structure_whose_length_step_does_not_divide_its_range_gets_allowed_lengths():
+    domain = Domain()
+    domain.define_dynamic_structure("v", 1, 6, 2)
+    domain.set_structure_to_real("v", 0.0, 1.0)
+    lengths = []
+
+    def fitness(solution):
+        lengths.append(len(solution["v"]))
+        return len(solution["v"]) + sum(solution["v"])
+
+    for seed in range(4):
+        GaussianProcessSearch(domain, fitness, max_evaluations=20, seed=seed).run()
+    assert set(lengths) <= {1, 3, 5}
+
+
+def test_an_integer_with_billions_of_values_is_searched_without_building_its_grid():
+    # The grid of every discrete dimension was built whole at every start of the local search:
+    # an integer in [0, 2**31 - 1] took the memory and the run never ended.
+    domain = Domain()
+    domain.define_integer("seed", 0, 2 ** 31 - 1)
+    domain.define_real("x", -1.0, 1.0)
+    layout = Layout(domain)
+    assert layout.slots[0].size == 2 ** 31
+    target = 10 ** 9
+    best = GaussianProcessSearch(domain, lambda solution: solution["x"] ** 2 + abs(solution["seed"] - target) / target,
+                                 max_evaluations=25, seed=0).run()
+    assert 0 <= best["seed"] <= 2 ** 31 - 1
+
+
+def test_the_grid_of_a_discrete_dimension_is_walked_as_if_it_were_built():
+    domain = Domain()
+    domain.define_integer("units", 4, 512, log=True)
+    domain.define_integer("n", 0, 300, step=7)
+    for slot in Layout(domain).slots:
+        grid = slot.choices()
+        assert len(grid) == slot.size and (np.diff(grid) > 0).all()
+        for coordinate in np.linspace(-0.05, 1.05, 101):
+            assert slot.nearest(coordinate) == int(np.argmin(np.abs(grid - coordinate)))
