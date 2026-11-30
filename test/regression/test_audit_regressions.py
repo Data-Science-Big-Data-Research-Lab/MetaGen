@@ -4346,3 +4346,23 @@ def test_p14_un_ajuste_fallido_del_proceso_gaussiano_avisa(monkeypatch, caplog):
         ajustado = modulo.fit_regressor(X, y, np.zeros(2, dtype=bool))
     assert ajustado.kernel_scale == 1.0
     assert any("ajuste forzado a fallar" in registro.getMessage() for registro in caplog.records)
+
+
+# --------------------------------------------------------------------------------
+# F-88: el codigo traducido de Optuna (MIT) no llevaba su aviso de licencia en el paquete
+# (AUD-005 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_f88_el_paquete_gp_lleva_la_licencia_de_optuna():
+    """F-88: los modulos de `gp/` traducen partes de Optuna, que es MIT, y solo lo citaban en un
+    comentario de una linea: el aviso de copyright y el texto del permiso no viajaban con el
+    paquete. Van en la cabecera de `metagen/metaheuristics/gp/__init__.py`, que se distribuye
+    siempre; `license-files` sigue siendo solo `LICENSE` (P-01)."""
+    import metagen.metaheuristics.gp as gp
+
+    cabecera = pathlib.Path(gp.__file__).read_text(encoding="utf-8")
+    texto = " ".join(linea.lstrip("# ").strip() for linea in cabecera.splitlines())
+    assert "Copyright (c) 2018 Preferred Networks, Inc." in texto
+    assert ("The above copyright notice and this permission notice shall be included in all copies or "
+            "substantial portions of the Software.") in texto
+    assert "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND" in texto
