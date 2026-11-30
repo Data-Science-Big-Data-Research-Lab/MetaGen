@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager
 from copy import deepcopy
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, cast
 
@@ -33,7 +33,7 @@ from metagen.metaheuristics.tools import solution_class
 
 def _one_blas_thread() -> AbstractContextManager:
     """
-    A context in which NumPy's BLAS runs on one thread, if threadpoolctl is installed.
+    A context in which NumPy's BLAS runs on one thread.
 
     The fit and the search of the acquisition make thousands of operations on matrices of a few
     dozen rows, where a BLAS that spreads each one over several threads spends its time
@@ -41,12 +41,12 @@ def _one_blas_thread() -> AbstractContextManager:
     """
     # Measured on a Mac with OpenBLAS (3 threads): 100 evaluations on a function of two variables
     # took 59.6 s, and 1.1 s on one thread. Optuna sets OPENBLAS_NUM_THREADS for its optimizer,
-    # which OpenBLAS reads only when it is loaded. threadpoolctl comes with scikit-learn and is not
-    # a dependency of the package: without it the results are the same, only slower.
-    try:
-        from threadpoolctl import threadpool_limits
-    except ImportError:
-        return nullcontext()
+    # which OpenBLAS reads only when it is loaded. threadpoolctl is a dependency of the package
+    # since F-85: it was optional, and a run without it gave the same results between 8 and 54
+    # times slower, with no warning. Imported here so that importing the package does not pay
+    # for it (O-14).
+    from threadpoolctl import threadpool_limits
+
     return cast(AbstractContextManager, threadpool_limits(limits=1, user_api="blas"))
 
 

@@ -23,9 +23,9 @@ next solution takes the one of the best solution, moved by one swap.
 
 Fitting the process costs more as the solutions grow, with the cube of their number, so for runs of
 thousands of evaluations |kernel_tpe| or a population-based metaheuristic suit better. The process
-runs many operations on small matrices; when ``threadpoolctl`` is installed (it comes with
-scikit-learn), they run on one thread of the linear algebra library, which is faster for matrices
-of that size. The limit holds for the whole process while a solution is being proposed, and not
+runs many operations on small matrices, and they run on one thread of the linear algebra library
+(through ``threadpoolctl``, which the package installs), which is faster for matrices of that
+size. The limit holds for the whole process while a solution is being proposed, and not
 while the fitness function runs.
 
 .. code-block:: python

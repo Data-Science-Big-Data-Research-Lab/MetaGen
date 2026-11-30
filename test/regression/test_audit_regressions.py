@@ -4412,3 +4412,20 @@ def test_f84_gp_continua_desde_el_checkpoint_de_un_segundo_run(tmp_path):
     reanudado = GaussianProcessSearch(dominio(), fitness, **parametros).run()
     sin_pausa = GaussianProcessSearch(dominio(), fitness, max_iterations=6, population_size=5, seed=1).run()
     assert reanudado.get_fitness() == sin_pausa.get_fitness()
+
+
+# --------------------------------------------------------------------------------
+# F-85: GaussianProcessSearch iba de 8 a 54 veces mas lento sin threadpoolctl, que el
+# paquete no declaraba (AUD-002 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_f85_threadpoolctl_es_una_dependencia_del_paquete():
+    """F-85: `_one_blas_thread` limitaba el BLAS a un hilo con `threadpoolctl` y, si no estaba,
+    seguia sin avisar en el camino lento: mismo resultado, entre 8 y 54 veces mas tiempo. No
+    estaba en `dependencies` ni en ningun extra; solo llegaba con scikit-learn. Ahora es una
+    dependencia, y el job `minimum` del CI la instala en su cota inferior."""
+    dependencias = _pyproject()["project"]["dependencies"]
+    assert any(re.match(r"threadpoolctl\s*>=", dependencia) for dependencia in dependencias)
+    cota = next(dependencia for dependencia in dependencias if dependencia.startswith("threadpoolctl"))
+    minimas = (_raiz_del_repo() / "constraints" / "minimum.txt").read_text()
+    assert f"threadpoolctl=={cota.split('>=')[1].strip()}" in minimas.splitlines()

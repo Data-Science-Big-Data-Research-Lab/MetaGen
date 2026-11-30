@@ -27,6 +27,9 @@ classifiers = [
 dependencies = [
     "numpy>=1.21.0",
     "scipy>=1.7.0",
+    # GaussianProcessSearch runs its linear algebra on one thread with it: on small matrices a
+    # BLAS that spreads each operation over several threads spends its time synchronizing them.
+    "threadpoolctl>=3.1.0",
 ]
 
 # One requirement per list item. In the former setup.cfg they were one per line; a ";" in

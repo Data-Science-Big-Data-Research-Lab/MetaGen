@@ -3,7 +3,6 @@ GaussianProcessSearch: the unit cube a domain becomes, the regressor and its gra
 search proposes on conditional variables, subsets, permutations and logarithmic scales.
 """
 import math
-import sys
 
 import numpy as np
 import pytest
@@ -159,19 +158,6 @@ def test_conditional_variables_subsets_and_permutations_stay_valid_and_the_searc
         assert 1e-5 <= solution["lr"] <= 1e-1 and 4 <= solution["units"] <= 512
         assert core.check("features", list(solution["features"]))
     assert best.get_fitness() < 0.6
-
-
-def test_it_runs_the_same_without_threadpoolctl(monkeypatch):
-    domain = Domain()
-    domain.define_real("x", -5.0, 5.0)
-    domain.define_real("y", -5.0, 5.0)
-
-    def fitness(solution):
-        return solution["x"] ** 2 + solution["y"] ** 2
-
-    monkeypatch.setitem(sys.modules, "threadpoolctl", None)
-    best = GaussianProcessSearch(domain, fitness, max_evaluations=25, seed=0).run()
-    assert best.get_fitness() < 1.0
 
 
 @pytest.mark.parametrize("define", [

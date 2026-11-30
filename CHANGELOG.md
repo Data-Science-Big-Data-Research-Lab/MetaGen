@@ -9,8 +9,8 @@
   maximizes the logarithm of the expected improvement, for fitness functions that are
   expensive to evaluate, such as training a model. It follows the Gaussian process sampler of
   Optuna, on NumPy and SciPy, and takes every kind of variable of a domain: groups,
-  structures, conditional variables, subsets and logarithmic scales. With `threadpoolctl`
-  installed, its linear algebra runs on one thread.
+  structures, conditional variables, subsets and logarithmic scales. Its linear algebra runs
+  on one thread, through `threadpoolctl`, a new dependency of the package.
 
 ## 1.8.0
 
