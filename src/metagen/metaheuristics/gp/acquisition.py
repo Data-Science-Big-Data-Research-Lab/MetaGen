@@ -31,7 +31,11 @@ from metagen.metaheuristics.gp.regressor import GaussianProcessRegressor
 # the best observed point and others picked by roulette as the starts of a local search that
 # alternates L-BFGS-B on the continuous dimensions, scaled by their length scales, with a search
 # on each discrete dimension, exhaustive up to 16 values or for a category and a line search
-# beyond. The gradient Optuna takes from PyTorch is written by hand.
+# beyond. The gradient Optuna takes from PyTorch is written by hand, and differs from it in one
+# place: far below the best (z < -25) the gradient of Optuna's standard_logei comes out NaN from
+# PyTorch and its gradient ascent does not move, while here it is the true one. A start that low
+# is all but never drawn (the roulette weighs by the acquisition); from every other start the
+# local search ends where Optuna's does (test_gaussian_process.py).
 
 _SQRT_HALF = math.sqrt(0.5)
 _INV_SQRT_2PI = 1.0 / math.sqrt(2.0 * math.pi)

@@ -231,3 +231,90 @@ def test_the_grid_of_a_discrete_dimension_is_walked_as_if_it_were_built():
         assert len(grid) == slot.size and (np.diff(grid) > 0).all()
         for coordinate in np.linspace(-0.05, 1.05, 101):
             assert slot.nearest(coordinate) == int(np.argmin(np.abs(grid - coordinate)))
+
+
+# What the Gaussian process sampler of Optuna 5.1.0 gives on these data and points, written down
+# from optuna._gp (fit_kernel_params with default_log_prior, GPRegressor.posterior, LogEI and
+# optim_mixed.local_search_mixed_batched) with PyTorch, so that the port is checked against it
+# without installing either: the priors, the Hamming distance of the categories, the
+# standardization, the acquisition and the local search all leave their mark on these numbers.
+_OPTUNA_ISL = [0.42768106189754695, 3.0192291615674414, 0.058251486930307135, 0.05580379039148812]
+_OPTUNA_SCALE = 1.0231724106861673
+_OPTUNA_NOISE = 1.813894946348454e-05
+_OPTUNA_MEAN = [-0.4781322069069063, 1.6242545545636276, -0.509927381506472]
+_OPTUNA_VAR = [0.04102990747922042, 0.048532780191260394, 0.0179521036018222]
+_OPTUNA_LOGEI = [-80.26895107212692, -5.152627052242617, -179.40431376515224]
+_OPTUNA_ENDS = [[0.32327543178875034, 1.0, 0.016129032258064516, 0.0], [0.32291561777464367, 1.0, 0.016129032258064516, 0.0], [0.32318180783618894, 1.0, 0.016129032258064516, 0.0], [0.32302757731338183, 1.0, 0.016129032258064516, 0.0], [1.0, 0.0, 0.016129032258064516, 2.0]]
+_OPTUNA_END_VALUES = [-1.9835521614250342, -1.9835530670346042, -1.9835522263722776, -1.9835525952053472, -25.550406550137847]
+
+
+def _optuna_case():
+    rng = np.random.default_rng(2026)
+    n = 24
+    X = np.column_stack([rng.random(n), rng.random(n), (rng.integers(0, 31, n) + 0.5) / 31,
+                         rng.integers(0, 3, n).astype(float)])
+    f = (X[:, 0] - 0.3) ** 2 + np.sin(5 * X[:, 1]) + 0.2 * X[:, 2] + 0.3 * (X[:, 3] == 1)
+    domain = Domain()
+    domain.define_real("a", 0.0, 1.0)
+    domain.define_real("b", 0.0, 1.0)
+    domain.define_integer("k", 0, 30)
+    domain.define_categorical("c", ["x", "y", "z"])
+    return X, standardize(-f), Layout(domain)
+
+
+def test_the_process_and_the_search_of_the_acquisition_are_those_of_optuna():
+    from metagen.metaheuristics.gp.acquisition import _local_search
+    X, y, layout = _optuna_case()
+    regressor = fit_regressor(X, y, layout.is_categorical)
+    assert np.allclose(regressor.inverse_squared_lengthscales, _OPTUNA_ISL, rtol=1e-6)
+    assert regressor.kernel_scale == pytest.approx(_OPTUNA_SCALE, rel=1e-6)
+    assert regressor.noise_var == pytest.approx(_OPTUNA_NOISE, rel=1e-5)
+    points = np.array([[0.1, 0.2, 10.5 / 31, 0.0], [0.5, 0.9, 20.5 / 31, 1.0], [0.8, 0.4, 0.5 / 31, 2.0]])
+    mean, variance, _, _ = regressor.posterior(points)
+    assert np.allclose(mean, _OPTUNA_MEAN, rtol=1e-6, atol=1e-9)
+    assert np.allclose(variance, _OPTUNA_VAR, rtol=1e-6, atol=1e-9)
+    acquisition = LogExpectedImprovement(regressor, layout, float(y.max()))
+    assert np.allclose(acquisition.values(points), _OPTUNA_LOGEI, rtol=1e-6)
+    # Starts where the acquisition is not hopelessly low: below z = -25 the gradient PyTorch takes
+    # through Optuna's standard_logei is NaN and L-BFGS-B does not move there, while the gradient
+    # written here is the true one (see the next test).
+    starts = np.array([[0.3, 0.9, 5.5 / 31, 0.0], [0.2, 0.7, 25.5 / 31, 2.0], [0.6, 0.95, 12.5 / 31, 1.0],
+                       [0.4, 0.8, 0.5 / 31, 0.0], [0.9, 0.1, 3.5 / 31, 2.0]])
+    for start, end, end_value in zip(starts, _OPTUNA_ENDS, _OPTUNA_END_VALUES):
+        point, value = _local_search(acquisition, start, 1e-4)
+        assert np.allclose(point, end, atol=1e-5)
+        assert value == pytest.approx(end_value, rel=1e-6)
+
+
+def test_far_below_the_best_the_gradient_of_the_acquisition_is_finite_and_points_uphill():
+    # Optuna's gradient is NaN there, so its gradient ascent does not move from such a start; the
+    # starts come from the best points and a roulette weighted by the acquisition, so a start that
+    # low is all but never drawn.
+    X, y, layout = _optuna_case()
+    acquisition = LogExpectedImprovement(fit_regressor(X, y, layout.is_categorical), layout, float(y.max()))
+    start = np.array([[0.5, 0.5, 15.5 / 31, 0.0]])
+    value, gradient = acquisition.values_and_gradients(start, layout.continuous)
+    assert value[0] < -1000 and np.isfinite(gradient).all()
+    moved = start.copy()
+    moved[0, layout.continuous] += 1e-4 * gradient[0] / np.abs(gradient[0]).max()
+    assert acquisition.values(moved)[0] > value[0]
+
+
+def test_the_permutation_proposed_is_that_of_the_best_solution_moved_by_one_swap():
+    domain = Domain()
+    domain.define_permutation("order", [1, 2, 3, 4, 5, 6])
+    domain.define_real("x", -1.0, 1.0)
+
+    def fitness(solution):
+        return solution["x"] ** 2 + sum(abs(a - b) for a, b in zip(solution["order"], [1, 2, 3, 4, 5, 6]))
+
+    search = GaussianProcessSearch(domain, fitness, max_evaluations=15, seed=4)
+    search.run()
+    history = list(search.current_solutions)
+    best = min(history, key=lambda solution: solution.get_fitness())
+    for seed in range(10):
+        set_seed(seed)
+        proposed = search.propose(history)
+        moved = [i for i, (a, b) in enumerate(zip(proposed["order"], best["order"])) if a != b]
+        assert len(moved) == 2
+        assert sorted(proposed["order"]) == [1, 2, 3, 4, 5, 6]
