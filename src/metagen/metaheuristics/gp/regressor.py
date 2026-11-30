@@ -24,7 +24,8 @@ from scipy.optimize import minimize
 from metagen.logging.metagen_logger import metagen_logger
 
 # The Gaussian process regressor of Optuna 5.1.0 (optuna/_gp/gp.py and optuna/_gp/prior.py, MIT
-# License, Copyright (c) 2018 Preferred Networks, Inc.), written on NumPy and SciPy with the
+# License, Copyright (c) 2018 Preferred Networks, Inc.; its license is in licenses/Optuna-MIT.txt),
+# written on NumPy and SciPy with the
 # gradients by hand where Optuna takes them from PyTorch: a Matérn 5/2 kernel with one length
 # scale per dimension, the Hamming distance on categorical dimensions, its parameters fitted by
 # maximizing the marginal likelihood plus the same priors, with L-BFGS-B.

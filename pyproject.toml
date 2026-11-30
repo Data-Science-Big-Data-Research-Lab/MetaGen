@@ -10,7 +10,7 @@ description = "MetaGen: A framework for metaheuristic development and hyperparam
 readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "licenses/Optuna-MIT.txt"]
 # Both groups are the authors; the address is the contact of the package.
 authors = [
     { name = "Minerva AI Lab Group (University of Seville)" },

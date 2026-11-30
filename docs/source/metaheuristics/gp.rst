@@ -3,12 +3,15 @@
 Bayesian optimization with a Gaussian process
 =============================================
 
-|gp| fits a Gaussian process to every solution evaluated so far and evaluates, in each iteration,
-the solution that maximizes the logarithm of the expected improvement over the best one. Every
-evaluation informs the next, which makes it a good choice when each evaluation is expensive, such
-as training a model, and the budget is a few dozen or a few hundred evaluations. The process, its
-priors and the search of the acquisition follow the Gaussian process sampler of Optuna, written
-on NumPy and SciPy.
+|gp| is Bayesian optimization with a Gaussian process (Rasmussen and Williams, 2006): it fits a
+process to every solution evaluated so far and evaluates, in each iteration, the solution that
+maximizes the expected improvement over the best one (Jones et al., 1998), here in the numerically
+stable form of its logarithm (Ament et al., 2023), with a Matérn 5/2 kernel as is usual when tuning
+hyperparameters (Snoek et al., 2012). Every evaluation informs the next, which makes it a good
+choice when each evaluation is expensive, such as training a model, and the budget is a few dozen
+or a few hundred evaluations. The priors of the process and the search of the acquisition follow
+the Gaussian process sampler of Optuna (Akiba et al., 2019), written on NumPy and SciPy; that part
+of the code keeps the license of Optuna, in ``licenses/Optuna-MIT.txt``.
 
 The whole domain becomes a unit cube: integers and numbers with a step are searched on their grid,
 and on a logarithmic scale when their definition says so; a categorical variable is one dimension
@@ -48,3 +51,19 @@ while the fitness function runs.
 .. autoclass:: metagen.metaheuristics.GaussianProcessSearch
     :members:
     :show-inheritance:
+
+References
+----------
+
+- Akiba, T., Sano, S., Yanase, T., Ohta, T. and Koyama, M. (2019). Optuna: a next-generation
+  hyperparameter optimization framework. *Proceedings of the 25th ACM SIGKDD International
+  Conference on Knowledge Discovery & Data Mining*, 2623-2631.
+- Ament, S., Daulton, S., Eriksson, D., Balandat, M. and Bakshy, E. (2023). Unexpected improvements
+  to expected improvement for Bayesian optimization. *Advances in Neural Information Processing
+  Systems 36*.
+- Jones, D. R., Schonlau, M. and Welch, W. J. (1998). Efficient global optimization of expensive
+  black-box functions. *Journal of Global Optimization*, 13(4), 455-492.
+- Rasmussen, C. E. and Williams, C. K. I. (2006). *Gaussian Processes for Machine Learning*. MIT
+  Press.
+- Snoek, J., Larochelle, H. and Adams, R. P. (2012). Practical Bayesian optimization of machine
+  learning algorithms. *Advances in Neural Information Processing Systems 25*.

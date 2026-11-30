@@ -52,8 +52,9 @@ def _one_blas_thread() -> AbstractContextManager:
 
 class GaussianProcessSearch(Metaheuristic):
     """
-    Bayesian optimization with a Gaussian process, which suits a fitness function that is
-    expensive to evaluate and a budget of a few hundred evaluations, such as tuning the
+    Bayesian optimization with a Gaussian process (Jones et al., 1998; Snoek et al., 2012; the
+    references are on the page of this class), which suits a fitness function that is expensive
+    to evaluate and a budget of a few hundred evaluations, such as tuning the
     hyperparameters of a model.
 
     It starts from ``population_size`` solutions drawn at random. Then, every iteration, it
@@ -122,7 +123,8 @@ class GaussianProcessSearch(Metaheuristic):
         best_solution = search.run()
     """
     # A port of the GPSampler of Optuna 5.1.0 (optuna/samplers/_gp/sampler.py, MIT License,
-    # Copyright (c) 2018 Preferred Networks, Inc.) to NumPy and SciPy, without PyTorch: same
+    # Copyright (c) 2018 Preferred Networks, Inc.; its license is in licenses/Optuna-MIT.txt) to NumPy
+    # and SciPy, without PyTorch: same
     # kernel, priors, standardization, acquisition and optimizer of the acquisition, checked
     # against it on the same data (metagen-auditoria/mediciones/comparativa). It fits from every
     # kernel parameter at one each iteration, where Optuna starts from the previous fit: that
