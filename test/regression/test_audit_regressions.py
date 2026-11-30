@@ -4293,3 +4293,30 @@ def test_f83_el_muestreo_de_gp_reparte_por_igual_los_puntos_de_la_rejilla():
     recuento = collections.Counter(disposicion.slots[0].value(punto) for punto in puntos[:, 0])
     assert recuento == {0: 512, 3: 512, 6: 512, 9: 512}
 
+
+# --------------------------------------------------------------------------------
+# F-87: GaussianProcessSearch construia entera la rejilla de cada dimension discreta
+# (AUD-004 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_f87_gp_no_construye_la_rejilla_de_un_entero_de_rango_amplio():
+    """F-87: cada busqueda local construia la rejilla entera de cada dimension discreta, unos 16
+    bytes por valor del rango: con un entero en [0, 2e7], unos 300 MB de pico, y con uno en
+    [0, 2**31 - 1] no terminaba. El rango de aqui basta para verlo sin poner en riesgo la memoria
+    de la maquina con el codigo de antes."""
+    import tracemalloc
+
+    from metagen.metaheuristics import GaussianProcessSearch
+
+    dominio = Domain()
+    dominio.define_integer("n", 0, 2 * 10 ** 7)
+    dominio.define_real("x", 0.0, 1.0)
+    tracemalloc.start()
+    try:
+        GaussianProcessSearch(dominio, lambda solucion: solucion["x"] + solucion["n"] / 2e7,
+                              max_evaluations=14, seed=0).run()
+        _, pico = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert pico < 50 * 2 ** 20, f"pico de {pico / 2 ** 20:.0f} MB"
+
