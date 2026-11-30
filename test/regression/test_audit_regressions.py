@@ -4638,3 +4638,40 @@ def test_p17_el_job_lint_mira_los_tests_los_ejemplos_y_los_cuadernos():
     assert any(set("src test examples".split()) <= set(orden.split()) and orden.endswith("--select F")
                for orden in ordenes), ordenes
     assert any(orden.split()[2] == "benchmark" and "F821" in orden for orden in ordenes), ordenes
+
+
+# --------------------------------------------------------------------------------
+# A-15: en GaussianProcessSearch, un subconjunto de tamano fijo no se movia en la busqueda
+# local de la adquisicion (AUD-015 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_a15_la_busqueda_local_de_gp_mueve_un_subconjunto_de_tamano_fijo():
+    """A-15: la busqueda local cambiaba un elemento cada vez; con `min_size == max_size` todo
+    cambio altera el tamano y la adquisicion vale menos infinito, asi que el subconjunto salia
+    solo del muestreo de Sobol. Con intercambios (un elemento sale y otro entra), la busqueda local
+    llega al subconjunto que mas puntua. La adquisicion de aqui puntua la cercania a un objetivo."""
+    import numpy as np
+
+    from metagen.metaheuristics.gp import acquisition
+    from metagen.metaheuristics.gp.encoding import Layout
+
+    class Cercania:
+        def __init__(self, disposicion, objetivo):
+            self.layout, self.objetivo = disposicion, objetivo
+            self.length_scales = np.ones(disposicion.dimension)
+
+        def values(self, puntos, active=None):
+            canonicos, _ = self.layout.canonical(puntos)
+            valores = -np.abs((canonicos >= 0.5).astype(float) - self.objetivo).sum(axis=1)
+            return np.where(self.layout.valid(canonicos), valores, -np.inf)
+
+    dominio = Domain()
+    dominio.define_subset("s", list(range(30)), 10, 10)
+    disposicion = Layout(dominio)
+    objetivo = np.zeros(30)
+    objetivo[:10] = 1.0
+    puntuacion = Cercania(disposicion, objetivo)
+    inicio = disposicion.sample(1, np.random.default_rng(0))[0]
+    assert puntuacion.values(inicio[None, :])[0] < 0.0
+    _, valor = acquisition._local_search(puntuacion, inicio, 1e-4)
+    assert valor == 0.0

@@ -74,7 +74,8 @@ class GaussianProcessSearch(Metaheuristic):
       of Optuna does.
     - **The next solution** comes from local searches started from the best of 2048 points of
       a Sobol sequence, from the best solution and from points drawn among the rest by their
-      score: gradient ascent on the continuous dimensions and a search on each discrete one.
+      score: gradient ascent on the continuous dimensions and a search on each discrete one,
+      where a subset of a fixed size moves by swapping one of its elements for one left out.
     - A permutation has no place in the cube: the next solution takes the one of the best
       solution, moved by one swap.
 

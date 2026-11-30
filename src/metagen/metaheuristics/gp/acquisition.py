@@ -201,12 +201,46 @@ def _line_search(acquisition: LogExpectedImprovement, point: np.ndarray, value: 
     return point, value, False
 
 
+def _swap_search(acquisition: LogExpectedImprovement, point: np.ndarray, value: float, elements: np.ndarray,
+                 active: np.ndarray) -> Tuple[np.ndarray, float, bool]:
+    """
+    Every swap of an element of a subset for one left out of it, which keeps its size, scored at
+    once: the best one if it improves on the point.
+    """
+    # A subset of a fixed size could not move by changing one element: any such change leaves
+    # its size and scores minus infinity, so the subset came only from the Sobol sample (A-15).
+    # Optuna has no subsets; the swaps follow the exhaustive search of a category.
+    if not active[elements[0]]:
+        return point, value, False
+    inside = elements[point[elements] >= 0.5]
+    outside = elements[point[elements] < 0.5]
+    if len(inside) == 0 or len(outside) == 0:
+        return point, value, False
+    leaving, entering = (pair.ravel() for pair in np.meshgrid(inside, outside, indexing="ij"))
+    candidates = np.repeat(point[None, :], len(leaving), axis=0)
+    rows = np.arange(len(leaving))
+    candidates[rows, leaving] = 0.0
+    candidates[rows, entering] = 1.0
+    values = acquisition.values(candidates, active)
+    best = int(np.argmax(values))
+    if values[best] > value:
+        return candidates[best], float(values[best]), True
+    return point, value, False
+
+
 def _local_search(acquisition: LogExpectedImprovement, start: np.ndarray, tol: float,
                   max_iterations: int = 100) -> Tuple[np.ndarray, float]:
-    """From one start, alternate the continuous and the discrete dimensions until none of them moves."""
+    """
+    From one start, alternate the continuous dimensions, the discrete ones and the swaps of the
+    subsets of a fixed size until none of them moves.
+    """
     layout = acquisition.layout
     continuous = layout.continuous
-    discrete = list(layout.discrete)
+    # The elements of a subset of a fixed size move by swaps, not one by one.
+    swapped = [np.array(subset.slots, dtype=int) for subset in layout.subsets
+               if subset.min_size == subset.max_size]
+    in_swaps = {int(slot) for elements in swapped for slot in elements}
+    discrete = [int(i) for i in layout.discrete if int(i) not in in_swaps]
     slots = [layout.slots[i] for i in discrete]
     # Searched value by value: a category, or a grid of at most _EXHAUSTIVE values, whose values
     # are listed; any other grid by a line search through it, never built. The smallest gap
@@ -250,6 +284,18 @@ def _local_search(acquisition: LogExpectedImprovement, start: np.ndarray, tol: f
                 last_changed = dimension
                 if decides:
                     fixed = layout.active(point[None, :])[0]
+        for number, elements in enumerate(swapped):
+            # The elements of a subset decide no other dimension, so the active ones stay. One
+            # swap is not the best of its subset as the exhaustive search of a dimension is: the
+            # swaps go on while one improves, and each improves, so they end.
+            kind = -2 - number
+            if last_changed == kind:
+                return point, value
+            updated = True
+            while updated:
+                point, value, updated = _swap_search(acquisition, point, value, elements, fixed)
+                if updated:
+                    last_changed = kind
         if last_changed == continuous_kind:
             return point, value
     return point, value

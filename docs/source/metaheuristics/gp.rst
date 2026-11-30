@@ -16,7 +16,8 @@ of the code keeps the license of Optuna, which goes with it in the package ``met
 The whole domain becomes a unit cube: integers and numbers with a step are searched on their grid,
 and on a logarithmic scale when their definition says so; a categorical variable is one dimension
 whose values are only equal or different; a subset is one dimension per element, and only sizes
-its definition allows are proposed; a dynamic structure adds its length and the positions it may
+its definition allows are proposed (a subset of a fixed size is searched by swapping one of its
+elements for one left out); a dynamic structure adds its length and the positions it may
 hold; a conditional variable whose condition does not hold takes a fixed value, so that two
 solutions that both leave it out do not differ on it. A permutation is not part of the model: the
 next solution takes the one of the best solution, moved by one swap.
