@@ -4250,3 +4250,46 @@ def test_f82_hill_climbing_empieza_por_lo_mejor_que_evaluo_al_inicializar():
         busqueda = HillClimbing(dominio, fitness, population_size=10, warmup_iterations=0, max_iterations=1,
                                 seed=semilla)
         assert busqueda.run().get_fitness() == min(evaluados)
+
+
+# --------------------------------------------------------------------------------
+# F-83: GaussianProcessSearch salia de la rejilla cuando el paso no divide al rango
+# (AUD-010 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("definir, valor", [
+    (lambda dominio: dominio.define_integer("k", 0, 11, step=3), lambda solucion: solucion["k"]),
+    (lambda dominio: dominio.define_real("k", 0.0, 1.0, step=0.35), lambda solucion: solucion["k"]),
+    (lambda dominio: (dominio.define_dynamic_structure("k", 1, 9, 3), dominio.set_structure_to_real("k", 0.0, 1.0)),
+     lambda solucion: len(solucion["k"])),
+], ids=["entero 0..11 paso 3", "real 0..1 paso 0.35", "longitud 1..9 paso 3"])
+def test_f83_gp_no_sale_de_la_rejilla_cuando_el_paso_no_divide_al_rango(definir, valor):
+    """F-83: el extremo del cubo era la cota de la definicion, `high + paso/2`, y no el ultimo punto
+    de la rejilla. Si el resto del rango entre el paso es de medio paso o mas, `high` quedaba fuera
+    de la rejilla y el dominio lo rechazaba: con la fitness empujando al extremo alto, las tres
+    semillas terminaban en `ValueError`."""
+    from metagen.metaheuristics import GaussianProcessSearch
+
+    for semilla in range(3):
+        dominio = Domain()
+        definir(dominio)
+        GaussianProcessSearch(dominio, lambda solucion: -valor(solucion), max_evaluations=25, seed=semilla).run()
+
+
+def test_f83_el_muestreo_de_gp_reparte_por_igual_los_puntos_de_la_rejilla():
+    """F-83, el sesgo: con un resto menor que medio paso el valor no salia de la rejilla, pero el
+    ultimo punto se llevaba el trozo del cubo que sobra. Entero 0..10 con paso 3: de 2048 puntos de
+    Sobol, 630 en el 9 y unos 473 en cada uno de los demas."""
+    import collections
+
+    import numpy as np
+
+    from metagen.metaheuristics.gp.encoding import Layout
+
+    dominio = Domain()
+    dominio.define_integer("k", 0, 10, step=3)
+    disposicion = Layout(dominio)
+    puntos = disposicion.sample(2048, np.random.default_rng(0))
+    recuento = collections.Counter(disposicion.slots[0].value(punto) for punto in puntos[:, 0])
+    assert recuento == {0: 512, 3: 512, 6: 512, 9: 512}
+
