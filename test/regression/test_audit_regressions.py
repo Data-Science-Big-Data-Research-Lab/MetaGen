@@ -4617,3 +4617,24 @@ def test_p16_todo_open_de_texto_del_paquete_dice_su_codificacion():
             if not binario and not any(clave.arg == "encoding" for clave in nodo.keywords):
                 sin_codificacion.append(f"{fichero.relative_to(_raiz_del_repo())}:{nodo.lineno}")
     assert sin_codificacion == []
+
+
+# --------------------------------------------------------------------------------
+# P-17: el analisis estatico del CI no miraba `test/`, `examples/` ni `benchmark/` (AUD-014
+# de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_p17_el_job_lint_mira_los_tests_los_ejemplos_y_los_cuadernos():
+    """P-17: `ruff check src --select F` dejaba fuera los tests, los ejemplos y los cuadernos del
+    benchmark, donde estaban los 54 avisos que P-16 y F-89 limpiaron, entre ellos el nombre sin
+    definir que paraba los cuadernos. Los cuadernos, material del articulo, se miran solo por
+    nombres sin definir (decision de David, 30 nov)."""
+    texto = (_raiz_del_repo() / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    lineas = texto.splitlines()
+    inicio = next(i for i, linea in enumerate(lineas) if linea.rstrip() == "  lint:")
+    fin = next((i for i in range(inicio + 1, len(lineas))
+                if lineas[i].startswith("  ") and not lineas[i].startswith("   ")), len(lineas))
+    ordenes = [linea.split("run:", 1)[1].strip() for linea in lineas[inicio:fin] if "run: ruff check" in linea]
+    assert any(set("src test examples".split()) <= set(orden.split()) and orden.endswith("--select F")
+               for orden in ordenes), ordenes
+    assert any(orden.split()[2] == "benchmark" and "F821" in orden for orden in ordenes), ordenes

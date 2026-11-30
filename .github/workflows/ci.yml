@@ -137,8 +137,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install ruff
 
-      - name: Check the sources
-        run: ruff check src --select F
+      - name: Check the sources, the tests and the examples
+        run: ruff check src test examples --select F
+
+      # The notebooks of the benchmark are the material of the article and are not rewritten
+      # for unused imports: they are checked for the undefined names that stop a run of them.
+      - name: Check that the notebooks of the benchmark use no undefined name
+        run: ruff check benchmark --select F821,F822,F823
 
   docs:
     name: documentation
