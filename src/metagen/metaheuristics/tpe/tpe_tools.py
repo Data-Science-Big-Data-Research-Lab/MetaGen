@@ -52,6 +52,18 @@ def _on_grid(value: float, low: float, high: float, step: float | None) -> float
 
 
 def sample_from_values(tpe_type, best_values, worst_values):
+    """
+    Draw a new value for a numerical variable from the normal densities fitted to its values in the best and in the
+    worst solutions: from the first with the share of its density at the current value, from the second otherwise,
+    clipped to the range. When either density has no spread, the value is drawn uniformly over the range. A variable
+    on a logarithmic scale is modeled and drawn on the logarithms.
+
+    :param tpe_type: The variable to draw a value for; its definition gives the range and the scale.
+    :param best_values: The values of the variable in the best reference solutions.
+    :param worst_values: Its values in the rest of them.
+    :return: The value drawn, not yet placed on the grid of the step.
+    :rtype: float
+    """
     _, min_value, max_value, _ = tpe_type.get_definition().get_attributes()
     if tpe_type.get_definition().log:
         # On a logarithmic scale the model is fitted and sampled on the logarithms.

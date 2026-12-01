@@ -105,6 +105,7 @@ class GaussianProcessRegressor:
 
     @property
     def length_scales(self) -> np.ndarray:
+        """The length scale of each dimension, the inverse of the square root of its inverse squared length scale."""
         return 1.0 / np.sqrt(self.inverse_squared_lengthscales)
 
     def _cache(self) -> None:

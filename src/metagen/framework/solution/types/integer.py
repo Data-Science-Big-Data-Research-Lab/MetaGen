@@ -26,6 +26,7 @@ from metagen.framework.rng import get_rng
 
 
 class Integer(BaseType):
+    """An integer variable of a solution, within the range of its definition and on the grid of its step, if any."""
 
     def __init__(self, definition: IntegerDefinition, connector=None) -> None:
         """

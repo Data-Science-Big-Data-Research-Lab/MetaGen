@@ -86,14 +86,17 @@ class Slot:
 
     @property
     def categorical(self) -> bool:
+        """Whether the slot is a category or an element of a subset."""
         return self.kind in ("categorical", "element")
 
     @property
     def continuous(self) -> bool:
+        """Whether the slot is a number without a step, a real searched on a continuous line."""
         return self.kind == "numeric" and self.step == 0.0
 
     @property
     def neutral(self) -> float:
+        """The coordinate the slot takes when a solution leaves it out."""
         return NEUTRAL_CATEGORICAL if self.categorical else NEUTRAL_NUMERIC
 
     def _scaled_bounds(self) -> Tuple[float, float]:
@@ -172,6 +175,11 @@ class Slot:
 
 @dataclass
 class SubsetSlots:
+    """
+    The dimensions of a subset in a layout: the slots of its elements, one per element, in the order of the
+    elements, the sizes its definition allows, and what must hold for it to be part of a solution.
+    """
+
     path: Path
     slots: List[int]
     elements: List[Any]

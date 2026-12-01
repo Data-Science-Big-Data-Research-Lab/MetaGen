@@ -87,6 +87,19 @@ class LogExpectedImprovement:
 
     def values_and_gradients(self, points: np.ndarray, dimensions: np.ndarray,
                              active: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        The score of each point and its gradient on the given dimensions, zero on a dimension the point leaves
+        out. ``active`` is as in :py:meth:`values`.
+
+        :param points: The points to score, one per row.
+        :type points: np.ndarray
+        :param dimensions: The indices of the dimensions to differentiate on.
+        :type dimensions: np.ndarray
+        :param active: The active dimensions shared by every point, or None to work them out per point.
+        :type active: Optional[np.ndarray]
+        :return: The scores, one per point, and the gradients, one row per point and a column per dimension.
+        :rtype: Tuple[np.ndarray, np.ndarray]
+        """
         values, gradients = self._evaluate(points, dimensions, active)
         assert gradients is not None
         return values, gradients

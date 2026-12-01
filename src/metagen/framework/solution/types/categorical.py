@@ -23,6 +23,7 @@ from metagen.framework.rng import get_rng
 
 
 class Categorical(BaseType):
+    """A categorical variable of a solution, which holds one of the categories of its definition."""
 
     def __init__(self, definition: CategoricalDefinition, connector=None) -> None:
         """

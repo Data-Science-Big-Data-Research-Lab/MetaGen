@@ -244,6 +244,12 @@ class TriGenGA(Metaheuristic):
             del self.evaluated[worst]
 
     def stopping_criterion(self) -> bool:
+        """
+        Check if the search should stop: when it has run its number of generations.
+
+        :return: True if the current iteration has reached ``generations``, False otherwise.
+        :rtype: bool
+        """
         return self.current_iteration >= self.generations
 
 

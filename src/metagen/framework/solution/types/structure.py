@@ -31,6 +31,10 @@ from metagen.framework.rng import get_rng
 
 
 class Structure(BaseType):
+    """
+    A structure variable of a solution: a list of elements, each built from the base definition
+    of the structure, or from the definition of its position when the structure is positional.
+    """
 
     #: Whether a mutation that changes the length of a dynamic structure keeps the elements it
     #: then alters within the alteration limit, as every other mutation does. A structure that
@@ -40,7 +44,8 @@ class Structure(BaseType):
     def __init__(self, definition: DynamicStructureDefinition | StaticStructureDefinition,
                  connector=None):
         """
-        The Real class inherits from the BaseType class and represents a Real variable.
+        The Structure class inherits from the BaseType class and represents a structure variable,
+        static or dynamic.
 
         :param definition: The structure's definition, static or dynamic. Declared as the
             two concrete classes and not as their mixin ``BaseStructureDefinition``,

@@ -123,6 +123,19 @@ def scatter(function: Callable[..., Any], tasks: Sequence[Tuple[Any, ...]], coun
 
 def distributed_random_exploration(domain: Domain, fitness_function: Callable[[Solution], float], num_solutions: int) \
         -> Tuple[List[Solution], Solution]:
+    """
+    Draw and evaluate solutions of the domain at random on Ray, the workload split into one chunk per CPU of the
+    cluster, as :py:func:`~metagen.metaheuristics.tools.random_exploration` does in a single process.
+
+    :param domain: The domain to draw from.
+    :type domain: Domain
+    :param fitness_function: The function that evaluates a solution.
+    :type fitness_function: Callable[[Solution], float]
+    :param num_solutions: How many solutions to draw in all.
+    :type num_solutions: int
+    :return: The solutions drawn, chunk after chunk, and the best of them.
+    :rtype: Tuple[List[Solution], Solution]
+    """
     answers = scatter(random_exploration, [(domain, fitness_function, count)
                                            for count in assign_load_equally(num_solutions)], counted=1)
     population = [individual for subpopulation, _ in answers for individual in subpopulation]

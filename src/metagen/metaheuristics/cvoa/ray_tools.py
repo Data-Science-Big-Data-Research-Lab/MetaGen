@@ -42,13 +42,35 @@ PandemicStateHandle: TypeAlias = Any
 # serves one call at a time, plus what the tasks of an iteration read and write at once.
 @ray.remote
 class RemotePandemicState(PandemicRecord):
+    """
+    The state every strain of a pandemic on Ray shares, as a Ray actor: the logic of
+    :py:class:`~metagen.metaheuristics.cvoa.common_tools.PandemicRecord`, which the actor
+    serves one call at a time, plus the calls with which the contagion tasks of an iteration
+    read the state and write their changes at once.
+    """
     # What the tasks of an iteration read and write in one call each (E-09 of the
     # independent audit): one call to the actor per infected individual made the contagion
     # of a pandemic on Ray two orders of magnitude slower than in threads.
     def snapshot(self) -> Tuple[Set[Tuple[Any, ...]], Set[Tuple[Any, ...]]]:
+        """
+        The keys of the recovered and of the dead, as two new sets.
+
+        :return: The keys of the recovered and the keys of the dead.
+        :rtype: Tuple[Set[Tuple[Any, ...]], Set[Tuple[Any, ...]]]
+        """
         return self.recovered.keys(), self.deaths.keys()
 
     def apply(self, log: List[Tuple[str, Tuple[Any, ...]]]) -> Solution:
+        """
+        Apply a log of writes in its order: ``"recover"`` adds the key to the recovered unless
+        it is dead, ``"discard"`` takes it out of the recovered, and any other operation adds it
+        to the isolated.
+
+        :param log: The operations and the keys of the solutions they act on.
+        :type log: List[Tuple[str, Tuple[Any, ...]]]
+        :return: The best individual of the pandemic.
+        :rtype: Solution
+        """
         for operation, key in log:
             if operation == "recover":
                 if not self.deaths.holds(key):
@@ -60,6 +82,7 @@ class RemotePandemicState(PandemicRecord):
         return self.best_individual
 
     def add_deaths(self, keys: List[Tuple[Any, ...]]) -> None:
+        """Count the solutions with these keys as dead."""
         for key in keys:
             self.deaths.add_key(key)
 
@@ -107,19 +130,24 @@ class RemotePandemicStateProxy:
         return proxy
 
     def get_individual_state(self, individual: Solution) -> IndividualState:
+        """Send the pending writes, then ask the actor whether an individual is recovered, dead
+        and isolated."""
         self.flush()
         state: IndividualState = ray.get(self.handle.get_individual_state.remote(individual))
         return state
 
     def get_recovered_len(self) -> int:
+        """Send the pending writes, then ask the actor the number of recovered individuals."""
         self.flush()
         recovered: int = ray.get(self.handle.get_recovered_len.remote())
         return recovered
 
     def get_infected_again(self, individual: Solution) -> None:
+        """Take an individual out of the recovered, with the next :py:meth:`flush`."""
         self._pending.append(("discard", individual._key()))
 
     def update_deaths(self, individuals: SolutionSet) -> None:
+        """Send the pending writes, then send the actor the dead this proxy has not sent before."""
         self.flush()
         # Only the dead this strain has not sent yet: the set of the dead only grows.
         new = []
@@ -132,34 +160,45 @@ class RemotePandemicStateProxy:
             ray.get(self.handle.add_deaths.remote(new))
 
     def update_recovered_with_deaths(self) -> None:
+        """Send the pending writes, then have the actor take the dead out of the recovered."""
         self.flush()
         ray.get(self.handle.update_recovered_with_deaths.remote())
 
     def recover_if_not_dead(self, individual: Solution) -> None:
+        """Count an individual as recovered unless it is dead, with the next :py:meth:`flush`."""
         self._pending.append(("recover", individual._key()))
 
     def isolate(self, individual: Solution) -> None:
+        """Count an individual as isolated, with the next :py:meth:`flush`."""
         # Sent with the next flush; F-42 was a call to the actor that was never waited on.
         self._pending.append(("isolate", individual._key()))
 
     def update_best_individual(self, individual: Solution) -> None:
+        """Offer an individual to the actor as the best of the pandemic, and keep the best it
+        gives back."""
         self._best = ray.get(self.handle.update_best_individual.remote(individual))
 
     def get_best_individual(self) -> Solution:
+        """The best of the pandemic as the actor last gave it back; asked of the actor only if
+        it has not given one yet."""
         if self._best is None:
             self._best = ray.get(self.handle.get_best_individual.remote())
         return cast(Solution, self._best)
 
     def get_pandemic_report(self) -> Dict[str, Any]:
+        """Send the pending writes, then ask the actor the report of the pandemic."""
         self.flush()
         report: Dict[str, Any] = ray.get(self.handle.get_pandemic_report.remote())
         return report
 
     def take_evaluation(self) -> bool:
+        """Have the actor count one evaluation, if the budget allows it; say whether it did."""
         allowed: bool = ray.get(self.handle.take_evaluation.remote())
         return allowed
 
     def budget_spent(self) -> bool:
+        """Whether the pandemic has spent its budget. Whether it has one is asked of the actor
+        once; without one, the answer is False."""
         if self._limited is None:
             self._limited = bool(ray.get(self.handle.budget_limited.remote()))
         if not self._limited:

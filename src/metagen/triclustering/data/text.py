@@ -215,6 +215,21 @@ def _rows(path: str, sep: Optional[str]) -> List[List[str]]:
 
 
 def parsed_number(text: str, missing: set, path: str, line: int) -> float:
+    """
+    Read a cell of a text file as a number.
+
+    :param text: The text of the cell.
+    :type text: str
+    :param missing: The texts that mark a missing cell.
+    :type missing: set
+    :param path: The file the cell comes from, named in the error.
+    :type path: str
+    :param line: The line of the cell in the file, named in the error.
+    :type line: int
+    :return: The number, or NaN if the text marks a missing cell.
+    :rtype: float
+    :raises ValueError: if the text is not a number.
+    """
     if text in missing:
         return float("nan")
     try:
@@ -252,6 +267,23 @@ def _ordered(seen: Sequence[str], given: Optional[Sequence[Any]]) -> List[Tuple[
 
 
 def cube_from(values: np.ndarray, names: Sequence[Optional[Sequence[Any]]], path: str, drop_missing: Optional[str]) -> Cube:
+    """
+    Build a cube from its values and the names of its genes, conditions and times; an axis without names is
+    named by its positions, from 0.
+
+    :param values: The values, genes by conditions by times, NaN where a cell is missing.
+    :type values: np.ndarray
+    :param names: The names of each axis, or None.
+    :type names: Sequence[Optional[Sequence]]
+    :param path: The file the values come from, named in the error.
+    :type path: str
+    :param drop_missing: With missing cells, the axis along which to drop every position that holds one; None
+        makes them an error.
+    :type drop_missing: str, optional
+    :return: The cube.
+    :rtype: Cube
+    :raises ValueError: if ``drop_missing`` is not an axis, or cells are missing and ``drop_missing`` is None.
+    """
     if drop_missing is not None and drop_missing not in AXES:
         raise ValueError(f"drop_missing is one of {list(AXES)} or None, not {drop_missing!r}.")
     genes, conditions, times = (list(axis) if axis is not None else list(range(size))

@@ -107,6 +107,17 @@ class CountingFitness:
         self.warned_nan = False
 
     def __call__(self, solution: Solution) -> float:
+        """
+        Evaluate a solution with the wrapped function and count the call.
+
+        A pair returned by the function is read as its value and its model, and the model is kept when the value
+        is the best so far; an iterator is read as the values per step, averaged (or cut short by the racing).
+
+        :param solution: The solution to evaluate.
+        :type solution: Solution
+        :return: The fitness of the solution, infinity when the function returned NaN.
+        :rtype: float
+        """
         self.calls += 1
         value = self.function(solution)
         if isinstance(value, tuple) and len(value) == 2:

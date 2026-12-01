@@ -205,6 +205,12 @@ class TabuSearch(Metaheuristic):
         return offspring
 
     def stopping_criterion(self) -> bool:
+        """
+        Check if the algorithm should stop: when the run has made the iterations its criterion allows.
+
+        :return: True if those iterations are made, False otherwise.
+        :rtype: bool
+        """
         return self._iterations_done()
 
     def is_tabu(self, solution: Solution) -> bool:

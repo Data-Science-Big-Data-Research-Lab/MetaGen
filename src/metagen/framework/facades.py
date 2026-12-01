@@ -69,6 +69,7 @@ def _get_structure_definition(name: str, variable: Base) -> BaseStructureDefinit
 
 
 class Domain:
+    """The search space of a problem: the variables to optimize and the values each one may take."""
 
     def __init__(self, connector: BaseConnector | None = None):
         """

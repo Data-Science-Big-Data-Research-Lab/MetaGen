@@ -52,15 +52,19 @@ class SolutionKeys:
         return key in self._keys
 
     def add(self, item: Solution) -> None:
+        """Add a solution, by its key."""
         self._keys.add(item._key())
 
     def discard(self, item: Solution) -> None:
+        """Remove a solution, by its key, if it is in the set."""
         self._keys.discard(item._key())
 
     def update(self, items: Iterable[Solution]) -> None:
+        """Add every solution of ``items``, by its key."""
         self._keys.update(item._key() for item in items)
 
     def difference_update(self, other: "SolutionKeys") -> None:
+        """Remove every key that is also in ``other``."""
         self._keys -= other._keys
 
     def keys(self) -> Set[Tuple[Any, ...]]:
@@ -102,16 +106,20 @@ class SolutionSet(MutableSet[Solution]):
         return len(self._items)
 
     def add(self, item: Solution) -> None:
+        """Add a solution at the end of the order, unless it is already in the set."""
         self._items.setdefault(item, None)
 
     def discard(self, item: Solution) -> None:
+        """Remove a solution, if it is in the set."""
         self._items.pop(item, None)
 
     def update(self, items: Iterable[Solution]) -> None:
+        """Add every solution of ``items``, in their order."""
         for item in items:
             self.add(item)
 
     def difference_update(self, items: Iterable[Solution]) -> None:
+        """Remove every solution of ``items`` that is in the set."""
         for item in items:
             self.discard(item)
 
@@ -239,6 +247,15 @@ class BudgetedFitness:
         self.__qualname__ = getattr(function, "__qualname__", type(self).__name__)
 
     def __call__(self, solution: Solution) -> float:
+        """
+        Evaluate a solution if the budget allows one more evaluation; once it does not, give
+        infinity without calling the fitness function.
+
+        :param solution: The solution to evaluate.
+        :type solution: Solution
+        :return: The fitness of the solution, or infinity once the budget is spent.
+        :rtype: float
+        """
         # Once spent, always spent: a copy on a worker of Ray asks the state no more.
         if self.spent:
             return math.inf
@@ -279,25 +296,39 @@ class PandemicRecord:
         self.best_individual: Solution = initial_individual
 
     def get_individual_state(self, individual: Solution) -> IndividualState:
+        """
+        Whether an individual is recovered, dead and isolated.
+
+        :param individual: The individual to look up.
+        :type individual: Solution
+        :return: The three flags of the individual.
+        :rtype: IndividualState
+        """
         # The key once, not a hash per set (E-03).
         key = individual._key()
         return IndividualState(self.recovered.holds(key), self.deaths.holds(key), self.isolated.holds(key))
 
     def get_recovered_len(self) -> int:
+        """The number of recovered individuals."""
         return len(self.recovered)
 
     def get_infected_again(self, individual: Solution) -> None:
+        """Take an individual out of the recovered, so that it can be infected again; nothing
+        happens if it is not among them."""
         # Several strains or tasks can infect the same recovered point again at once: each
         # read it as recovered before the other took it out, and remove() raised KeyError.
         self.recovered.discard(individual)
 
     def update_deaths(self, individuals: SolutionSet) -> None:
+        """Count every individual of ``individuals`` as dead."""
         self.deaths.update(individuals)
 
     def update_recovered_with_deaths(self) -> None:
+        """Take the dead out of the recovered."""
         self.recovered.difference_update(self.deaths)
 
     def recover_if_not_dead(self, individual: Solution) -> None:
+        """Count an individual as recovered, unless it is dead."""
         if individual not in self.deaths:
             self.recovered.add(individual)
 
@@ -321,9 +352,17 @@ class PandemicRecord:
         return self.best_individual
 
     def get_best_individual(self) -> Solution:
+        """The best individual of the pandemic so far."""
         return self.best_individual
 
     def get_pandemic_report(self) -> Dict[str, Any]:
+        """
+        How many individuals are recovered, dead and isolated, and the best individual.
+
+        :return: A dictionary with the keys ``recovered``, ``deaths``, ``isolated`` and
+            ``best_individual``.
+        :rtype: Dict[str, Any]
+        """
         return {
             "recovered": len(self.recovered),
             "deaths": len(self.deaths),
@@ -332,12 +371,15 @@ class PandemicRecord:
         }
 
     def take_evaluation(self) -> bool:
+        """Count one evaluation, if the budget allows it; say whether it did."""
         return self.budget.take()
 
     def budget_spent(self) -> bool:
+        """Whether the pandemic has spent its evaluations or its seconds."""
         return self.budget.spent()
 
     def budget_limited(self) -> bool:
+        """Whether the pandemic has a budget at all."""
         return self.budget.limited()
 
 
@@ -381,36 +423,83 @@ class PandemicState(Protocol):
     """
     # A-09: the interface that let the two CVOA twins become one class.
 
-    def get_individual_state(self, individual: Solution) -> IndividualState: ...
+    def get_individual_state(self, individual: Solution) -> IndividualState:
+        """Whether an individual is recovered, dead and isolated."""
+        ...
 
-    def get_recovered_len(self) -> int: ...
+    def get_recovered_len(self) -> int:
+        """The number of recovered individuals."""
+        ...
 
-    def get_infected_again(self, individual: Solution) -> None: ...
+    def get_infected_again(self, individual: Solution) -> None:
+        """Take an individual out of the recovered, so that it can be infected again."""
+        ...
 
-    def update_deaths(self, individuals: SolutionSet) -> None: ...
+    def update_deaths(self, individuals: SolutionSet) -> None:
+        """Count every individual of ``individuals`` as dead."""
+        ...
 
-    def update_recovered_with_deaths(self) -> None: ...
+    def update_recovered_with_deaths(self) -> None:
+        """Take the dead out of the recovered."""
+        ...
 
-    def recover_if_not_dead(self, individual: Solution) -> None: ...
+    def recover_if_not_dead(self, individual: Solution) -> None:
+        """Count an individual as recovered, unless it is dead."""
+        ...
 
-    def isolate(self, individual: Solution) -> None: ...
+    def isolate(self, individual: Solution) -> None:
+        """Count an individual as isolated."""
+        ...
 
-    def update_best_individual(self, individual: Solution) -> None: ...
+    def update_best_individual(self, individual: Solution) -> None:
+        """Take an individual as the best of the pandemic if it is better than the current best."""
+        ...
 
-    def get_best_individual(self) -> Solution: ...
+    def get_best_individual(self) -> Solution:
+        """The best individual of the pandemic so far."""
+        ...
 
-    def get_pandemic_report(self) -> Dict[str, Any]: ...
+    def get_pandemic_report(self) -> Dict[str, Any]:
+        """How many individuals are recovered, dead and isolated, and the best individual."""
+        ...
 
-    def take_evaluation(self) -> bool: ...
+    def take_evaluation(self) -> bool:
+        """Count one evaluation, if the budget allows it; say whether it did."""
+        ...
 
-    def budget_spent(self) -> bool: ...
+    def budget_spent(self) -> bool:
+        """Whether the pandemic has spent its evaluations or its seconds."""
+        ...
 
-    def flush(self) -> None: ...
+    def flush(self) -> None:
+        """Send to the shared state any write not sent yet."""
+        ...
 
 
 
 def compute_n_infected_travel_distance(domain: Domain, strain_properties: StrainProperties, carrier: Solution,
                                        superspreaders: SolutionSet) -> Tuple[int, int]:
+    """
+    How many individuals a carrier infects in an iteration, and how many variables each
+    infection changes.
+
+    A superspreader infects between ``min_superspreading_rate`` and
+    ``max_superspreading_rate`` individuals and any other carrier between 0 and
+    ``spreading_rate``, both ends included. With probability ``p_travel`` the carrier
+    travels, and the distance is drawn between 0 and the number of variables of the domain,
+    both included; otherwise it is 1.
+
+    :param domain: The problem domain.
+    :type domain: Domain
+    :param strain_properties: The parameters of the strain.
+    :type strain_properties: StrainProperties
+    :param carrier: The individual that infects.
+    :type carrier: Solution
+    :param superspreaders: The superspreaders of the iteration.
+    :type superspreaders: SolutionSet
+    :return: The number of individuals to infect and the travel distance.
+    :rtype: Tuple[int, int]
+    """
     # ** 1. Determine the number of infections. **
     if carrier in superspreaders:
         # If the current individual is superspreader the number of infected ones will be in

@@ -34,52 +34,64 @@ class LocalPandemicState(PandemicRecord):
         super().__init__(initial_individual, max_evaluations, timeout)
 
     def get_individual_state(self, individual: Solution) -> IndividualState:
+        """Whether an individual is recovered, dead and isolated, under the lock."""
         with self.lock:
             return super().get_individual_state(individual)
 
     def get_recovered_len(self) -> int:
+        """The number of recovered individuals, under the lock."""
         with self.lock:
             return super().get_recovered_len()
 
     def get_infected_again(self, individual: Solution) -> None:
+        """Take an individual out of the recovered, under the lock."""
         with self.lock:
             super().get_infected_again(individual)
 
     def update_deaths(self, individuals: SolutionSet) -> None:
+        """Count every individual of ``individuals`` as dead, under the lock."""
         with self.lock:
             super().update_deaths(individuals)
 
     def update_recovered_with_deaths(self) -> None:
+        """Take the dead out of the recovered, under the lock."""
         with self.lock:
             super().update_recovered_with_deaths()
 
     def recover_if_not_dead(self, individual: Solution) -> None:
+        """Count an individual as recovered unless it is dead, under the lock."""
         with self.lock:
             super().recover_if_not_dead(individual)
 
     def isolate(self, individual: Solution) -> None:
+        """Count an individual as isolated, under the lock."""
         with self.lock:
             super().isolate(individual)
 
     def update_best_individual(self, individual: Solution) -> None:  # type: ignore[override]
+        """Take an individual as the best if it is better, under the lock; it gives nothing back."""
         # The strains read the best with get_best_individual; only the actor gives it back,
         # to save a call.
         with self.lock:
             super().update_best_individual(individual)
 
     def get_best_individual(self) -> Solution:
+        """The best individual of the pandemic so far, under the lock."""
         with self.lock:
             return super().get_best_individual()
 
     def get_pandemic_report(self) -> Dict[str, Any]:
+        """The report of the pandemic, under the lock."""
         with self.lock:
             return super().get_pandemic_report()
 
     def take_evaluation(self) -> bool:
+        """Count one evaluation, if the budget allows it, under the lock; say whether it did."""
         with self.lock:
             return super().take_evaluation()
 
     def budget_spent(self) -> bool:
+        """Whether the pandemic has spent its budget; without a budget, False without taking the lock."""
         # Without a budget, nothing to ask under the lock.
         if not self.budget.limited():
             return False
