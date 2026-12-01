@@ -36,6 +36,7 @@ MetaGen simplifies the development of **metaheuristics** and the **optimization 
 - **Genetic Algorithm** and **Steady-State Genetic Algorithm**
 - **Memetic Algorithm**
 - **Tree-structured Parzen Estimator**: `TPE`, which evaluates a pool of candidates per iteration, and `KernelTPE`, which evaluates a single candidate per iteration, for expensive fitness functions
+- **Bayesian optimization with a Gaussian process**: `GaussianProcessSearch`, one evaluation per iteration, for expensive fitness functions and budgets of a few hundred evaluations
 - **Coronavirus Optimization Algorithm (CVOA)**, with two strain classes, `CVOA` and `ProbabilisticCVOA`, that differ in how deaths, superspreaders and isolation are decided
 - **TriGen**, a genetic algorithm that finds triclusters in three-dimensional data
 

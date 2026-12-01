@@ -25,7 +25,7 @@ from metagen.metaheuristics.base import Metaheuristic
 from metagen.metaheuristics.genetic.genetic_tools import GASolution
 from metagen.metaheuristics.trigen.fitness import TriclusterFitness
 from metagen.metaheuristics.trigen.population import DataHierarchy, Sizes, exact_floor, initial_population
-from metagen.metaheuristics.trigen.shape import CubeShape, Shape, tricluster_domain  # noqa: F401
+from metagen.metaheuristics.trigen.shape import CubeShape, Shape
 from metagen.triclustering import Tricluster
 
 
@@ -244,6 +244,12 @@ class TriGenGA(Metaheuristic):
             del self.evaluated[worst]
 
     def stopping_criterion(self) -> bool:
+        """
+        Check if the search should stop: when it has run its number of generations.
+
+        :return: True if the current iteration has reached ``generations``, False otherwise.
+        :rtype: bool
+        """
         return self.current_iteration >= self.generations
 
 

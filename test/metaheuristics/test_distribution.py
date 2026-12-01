@@ -9,7 +9,7 @@ import pytest
 
 from metagen.framework import Domain, Solution
 from metagen.framework.rng import set_seed
-from metagen.metaheuristics import (GA, SA, SSGA, TPE, GAConnector, HillClimbing, KernelTPE, Memetic,
+from metagen.metaheuristics import (GA, SA, SSGA, TPE, GAConnector, GaussianProcessSearch, HillClimbing, KernelTPE, Memetic,
                                     RandomSearch, TabuSearch)
 
 
@@ -180,6 +180,8 @@ def _build(name: str, fitness, model: str, **extra):
                                                           warmup_iterations=1, **common)
     if name == "Memetic":
         return Memetic(domain, fitness, population_size=6, neighbor_population_size=2, **common)
+    if name == "GaussianProcessSearch":
+        return GaussianProcessSearch(domain, fitness, population_size=6, **common)
     algorithm = {"RandomSearch": RandomSearch, "HillClimbing": HillClimbing, "TabuSearch": TabuSearch,
                  "GA": GA, "SSGA": SSGA}[name]
     return algorithm(domain, fitness, population_size=6, **common)
@@ -187,7 +189,7 @@ def _build(name: str, fitness, model: str, **extra):
 
 @pytest.mark.parametrize("model", ["global", "islands"])
 @pytest.mark.parametrize("name", ["RandomSearch", "HillClimbing", "TabuSearch", "SA", "GA", "SSGA",
-                                  "TPE", "KernelTPE", "Memetic"])
+                                  "TPE", "KernelTPE", "Memetic", "GaussianProcessSearch"])
 def test_every_algorithm_runs_under_both_models(ray_runtime, name, model):
     """The run ends, returns the best solution it saw, and its history never gets worse."""
     algorithm = _build(name, _sphere_for_the_workers(), model)

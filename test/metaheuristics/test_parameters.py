@@ -164,7 +164,7 @@ def test_the_file_log_is_written_once_however_many_times_it_is_asked_for(tmp_pat
 
 import inspect
 
-from metagen.metaheuristics import (SA, TPE, Metaheuristic, Racing, RandomSearch, TabuSearch)
+from metagen.metaheuristics import (SA, TPE, GaussianProcessSearch, Metaheuristic, Racing)
 
 #: The options of a run, which every metaheuristic takes as Metaheuristic does.
 _COMMON = ("distributed", "log_dir", "seed", "distribution_model", "checkpoint", "checkpoint_every", "history",
@@ -175,7 +175,7 @@ _COMMON = ("distributed", "log_dir", "seed", "distribution_model", "checkpoint",
 _LEFT_OUT = {
     # A first population drawn at random: a warmup of random solutions adds nothing to it.
     RandomSearch: {"warmup_iterations"}, GA: {"warmup_iterations"}, SSGA: {"warmup_iterations"},
-    Memetic: {"warmup_iterations"},
+    Memetic: {"warmup_iterations"}, GaussianProcessSearch: {"warmup_iterations"},
     # A single walker.
     SA: {"population_size"},
 }

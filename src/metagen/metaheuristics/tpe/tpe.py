@@ -279,7 +279,17 @@ class TPE(Metaheuristic):
         return history[max(0, len(history) - max_history_size):]
 
     def sample_new_solution(self, best_solutions: List[Solution], worst_solutions: List[Solution]) -> Solution:
-        
+        """
+        Build a new solution of the domain and resample every variable from its values in the best and in the
+        worst solutions. The solution is not evaluated.
+
+        :param best_solutions: The best solutions of the history.
+        :type best_solutions: List[Solution]
+        :param worst_solutions: The rest of the history.
+        :type worst_solutions: List[Solution]
+        :return: The new solution.
+        :rtype: Solution
+        """
         # TPE's domain always carries TPEConnector -- the constructor copies the
         # domain and installs it (F-13) -- so the class built here is TPESolution,
         # the one that knows how to resample.

@@ -55,8 +55,9 @@ class KernelTPE(TPE):
     - **Candidates are drawn from the model of the best solutions**, ``n_candidates``
       of them per iteration, **and only the one that maximizes** ``l(x) / g(x)``, the
       ratio of the densities under the best and the rest, **is evaluated**: one
-      evaluation per iteration. A subset is drawn from the model of the best and does not
-      enter the ratio.
+      evaluation per iteration. An integer or a number with a step enters the ratio by the
+      probability of its cell of the grid, half a step to each side. A subset is drawn from
+      the model of the best and does not enter the ratio.
 
     :py:class:`~metagen.metaheuristics.TPE` shares the history, the ``gamma`` schedules
     and the warmup, and evaluates a pool of candidates per iteration.
@@ -538,7 +539,28 @@ class _NumericModel:
         return self.log_densities([value])[0]
 
     def log_densities(self, values: Sequence[Any]) -> List[float]:
-        """The log density at every value, all in one matrix of values by kernels."""
+        """
+        The log density at every value, all in one matrix of values by kernels; for an integer
+        or a number with a step, the log probability of its cell of the grid, half a step to
+        each side and within the bounds.
+        """
+        # A-13: an integer or a stepped number was scored by the density at the point. The
+        # narrowest kernel depends on how many observations each side has, so on a short integer
+        # with repeated values the kernels of the rest were much narrower than the step, and a
+        # value more frequent among the best could score below one less frequent (60 % against
+        # 40 %: log l/g -0.95 at the point, +0.18 by the cell). The cell is how Hyperopt scores a
+        # quantized variable. Measured (metagen-auditoria/mediciones/a13_celda/INFORME.md): better
+        # on a stepped real, and never worse on the twelve problems of the hyperparameter bench.
+        if self.integer or self.step:
+            width = self.step if self.step else 1.0
+            points = np.array([float(value) for value in values])
+            low = np.maximum(points - width / 2, self.low)
+            high = np.minimum(points + width / 2, self.high)
+            if self.log:
+                low, high = np.log(low), np.log(high)
+            masses = self.weights * (norm.cdf(high[:, None], self.mus, self.sigmas)
+                                     - norm.cdf(low[:, None], self.mus, self.sigmas)) / self.mass
+            return [float(np.log(max(total, 1e-300))) for total in masses.sum(axis=1)]
         points = np.array([math.log(float(value)) if self.log else float(value) for value in values])
         densities = self.weights * norm.pdf(points[:, None], self.mus, self.sigmas) / self.mass
         return [float(np.log(max(total, 1e-300))) for total in densities.sum(axis=1)]

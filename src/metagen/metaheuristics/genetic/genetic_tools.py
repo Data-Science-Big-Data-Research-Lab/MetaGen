@@ -40,7 +40,9 @@ class Crossable(Protocol):
     """
     # A-07: the capability check is what keeps a user's own connector valid.
 
-    def crossover(self, other: Any) -> Tuple[Any, Any]: ...
+    def crossover(self, other: Any) -> Tuple[Any, Any]:
+        """Cross this variable over with another of its kind and return the two children."""
+        ...
 
 
 #: Width of the BLX interval, as a share of the distance between the two parents,

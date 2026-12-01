@@ -17,5 +17,6 @@ costs in evaluations, see :doc:`../choosing/index`.
     ga
     mm
     tpe
+    gp
     cvoa
     trigen

@@ -74,6 +74,16 @@ def _get_metagen_logger(name: str) -> MetaGenLogger:
 
 
 def get_handler_by_name(logger: logging.Logger, name: str) -> logging.Handler | None:
+    """
+    Find a handler of a logger by its name.
+
+    :param logger: The logger whose handlers are searched.
+    :type logger: logging.Logger
+    :param name: The name of the handler.
+    :type name: str
+    :return: The last handler with that name, or None if there is none.
+    :rtype: logging.Handler | None
+    """
     res = None
     for handler in logger.handlers:
         if handler.get_name() == name:
@@ -81,12 +91,26 @@ def get_handler_by_name(logger: logging.Logger, name: str) -> logging.Handler | 
     return res
 
 def logger_has_filehandler(logger: logging.Logger) -> bool:
+    """
+    Whether a logger has a file handler among its handlers.
+
+    :param logger: The logger to check.
+    :type logger: logging.Logger
+    :return: True if one of its handlers is a ``logging.FileHandler``.
+    :rtype: bool
+    """
     for handler in logger.handlers:
         if isinstance(handler, logging.FileHandler):
             return True
     return False
 
 def add_console_handler(logger: logging.Logger):
+    """
+    Add a console handler named ``console`` to a logger, at the DEBUG level, unless it already has one.
+
+    :param logger: The logger to add the handler to.
+    :type logger: logging.Logger
+    """
     # Idempotent: this used to be called once per get_remote_metagen_logger(), so
     # the handlers piled up and every line was printed once per call (A-11).
     if get_handler_by_name(logger, 'console') is not None:
@@ -99,6 +123,15 @@ def add_console_handler(logger: logging.Logger):
     logger.addHandler(console_handler)
 
 def add_file_handler(logger: logging.Logger, log_dir: str) -> None:
+    """
+    Add a file handler to a logger, at the DEBUG level, unless it already has one. It writes to a new file,
+    ``metagen_YYYYMMDD_HHMMSS.log``, in the given folder, which is created if it does not exist.
+
+    :param logger: The logger to add the handler to.
+    :type logger: logging.Logger
+    :param log_dir: The folder of the log file.
+    :type log_dir: str
+    """
     # Idempotent for the same reason, and with a sharper one of its own: each call
     # opens a new timestamped file.
     if logger_has_filehandler(logger):
@@ -139,9 +172,25 @@ def set_metagen_logger_level(level: int = logging.DEBUG):
 
 
 def set_metagen_logger_file_handler(log_dir:str = "metagen_logs"):
+    """
+    Also write MetaGen's log to a file, in a new timestamped file of the given folder; a second call adds no
+    other file.
+
+    :param log_dir: The folder of the log file, ``metagen_logs`` by default.
+    :type log_dir: str
+    """
     add_file_handler(metagen_logger, log_dir)
 
 def get_remote_metagen_logger(level: int=logging.CRITICAL) -> MetaGenLogger:
+    """
+    Return MetaGen's remote logger, the one its parallel workers log to, set to the given level and with a
+    console handler.
+
+    :param level: The level to log at, CRITICAL by default.
+    :type level: int
+    :return: The logger named ``metagen_remote_logger``.
+    :rtype: MetaGenLogger
+    """
     logger = _get_metagen_logger('metagen_remote_logger')
     logger.setLevel(level)
     add_console_handler(logger)

@@ -316,3 +316,12 @@ def test_the_report_examples_of_the_trigen_page_print_what_they_say(scratch):
 def test_the_triclustering_page_prints_what_it_says(scratch):
     for code in _blocks((DOCS / "triclustering" / "index.rst").read_text()):
         _printed_as_commented(code, {})
+
+
+def test_the_gaussian_process_page_and_docstring_run_and_print_what_they_say(scratch):
+    import metagen.metaheuristics as metaheuristics
+    page = _blocks((DOCS / "metaheuristics" / "gp.rst").read_text())
+    docstring = _blocks(textwrap.dedent("\n".join(metaheuristics.GaussianProcessSearch.__doc__.splitlines()[1:])))
+    assert page and docstring
+    for code in page + docstring:
+        _printed_as_commented(code, {})

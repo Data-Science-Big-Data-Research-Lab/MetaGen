@@ -32,6 +32,10 @@ _IMMUTABLE = (int, float, str, bool, type(None))
 
 
 class BaseType(ABC):
+    """
+    The abstract base of the variables of a solution: a value drawn within a definition, which
+    each subclass checks, initializes and mutates.
+    """
 
     def __init__(self, definition: Base, connector: BaseConnector | None = None) -> None:
         """

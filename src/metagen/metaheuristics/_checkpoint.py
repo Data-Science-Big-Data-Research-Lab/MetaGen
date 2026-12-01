@@ -32,10 +32,12 @@ if TYPE_CHECKING:
 
 
 #: What a checkpoint does not keep: the fitness function, which may be a lambda or a
-#: nested function and cannot be pickled, the TensorBoard writer, and where and how
-#: often to save, which the resumed run is given again.
+#: nested function and cannot be pickled, the TensorBoard writer, where and how often to
+#: save, which the resumed run is given again, and the caches KernelTPE and
+#: GaussianProcessSearch keep by the identity of each solution, which mean nothing in
+#: another process and are rebuilt from the population.
 _NOT_CHECKPOINTED = frozenset({"fitness_function", "logger", "checkpoint", "checkpoint_every",
-                               "_stop_requested", "refit", "_observed_parts"})
+                               "_stop_requested", "refit", "_observed_parts", "_points"})
 
 #: What is not configuration: the state of a run, and where to write. A checkpoint keeps
 #: a description of everything else, and a run with another configuration is not

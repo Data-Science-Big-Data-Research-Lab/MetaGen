@@ -6,7 +6,6 @@ candidate that maximizes l(x)/g(x), and one evaluation per iteration.
 """
 import math
 
-import numpy as np
 import pytest
 
 from metagen.framework import Domain, Solution

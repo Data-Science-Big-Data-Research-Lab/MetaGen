@@ -1970,7 +1970,7 @@ def test_a01_los_cruces_de_una_generacion_no_usan_la_misma_pareja(nombre, monkey
     el cruce devolvia al padre y dejaba de recombinar."""
     # GA y Memetic crian con genetic_tools.breed_children, que la llama desde alli (F-78).
     import metagen.metaheuristics.genetic.genetic_tools as modulo
-    from metagen.metaheuristics import GA, GAConnector, Memetic
+    from metagen.metaheuristics import GA, Memetic
 
     original = modulo.yield_two_children
     parejas = []
@@ -4250,3 +4250,487 @@ def test_f82_hill_climbing_empieza_por_lo_mejor_que_evaluo_al_inicializar():
         busqueda = HillClimbing(dominio, fitness, population_size=10, warmup_iterations=0, max_iterations=1,
                                 seed=semilla)
         assert busqueda.run().get_fitness() == min(evaluados)
+
+
+# --------------------------------------------------------------------------------
+# F-83: GaussianProcessSearch salia de la rejilla cuando el paso no divide al rango
+# (AUD-010 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("definir, valor", [
+    (lambda dominio: dominio.define_integer("k", 0, 11, step=3), lambda solucion: solucion["k"]),
+    (lambda dominio: dominio.define_real("k", 0.0, 1.0, step=0.35), lambda solucion: solucion["k"]),
+    (lambda dominio: (dominio.define_dynamic_structure("k", 1, 9, 3), dominio.set_structure_to_real("k", 0.0, 1.0)),
+     lambda solucion: len(solucion["k"])),
+], ids=["entero 0..11 paso 3", "real 0..1 paso 0.35", "longitud 1..9 paso 3"])
+def test_f83_gp_no_sale_de_la_rejilla_cuando_el_paso_no_divide_al_rango(definir, valor):
+    """F-83: el extremo del cubo era la cota de la definicion, `high + paso/2`, y no el ultimo punto
+    de la rejilla. Si el resto del rango entre el paso es de medio paso o mas, `high` quedaba fuera
+    de la rejilla y el dominio lo rechazaba: con la fitness empujando al extremo alto, las tres
+    semillas terminaban en `ValueError`."""
+    from metagen.metaheuristics import GaussianProcessSearch
+
+    for semilla in range(3):
+        dominio = Domain()
+        definir(dominio)
+        GaussianProcessSearch(dominio, lambda solucion: -valor(solucion), max_evaluations=25, seed=semilla).run()
+
+
+def test_f83_el_muestreo_de_gp_reparte_por_igual_los_puntos_de_la_rejilla():
+    """F-83, el sesgo: con un resto menor que medio paso el valor no salia de la rejilla, pero el
+    ultimo punto se llevaba el trozo del cubo que sobra. Entero 0..10 con paso 3: de 2048 puntos de
+    Sobol, 630 en el 9 y unos 473 en cada uno de los demas."""
+    import collections
+
+    import numpy as np
+
+    from metagen.metaheuristics.gp.encoding import Layout
+
+    dominio = Domain()
+    dominio.define_integer("k", 0, 10, step=3)
+    disposicion = Layout(dominio)
+    puntos = disposicion.sample(2048, np.random.default_rng(0))
+    recuento = collections.Counter(disposicion.slots[0].value(punto) for punto in puntos[:, 0])
+    assert recuento == {0: 512, 3: 512, 6: 512, 9: 512}
+
+
+# --------------------------------------------------------------------------------
+# F-87: GaussianProcessSearch construia entera la rejilla de cada dimension discreta
+# (AUD-004 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_f87_gp_no_construye_la_rejilla_de_un_entero_de_rango_amplio():
+    """F-87: cada busqueda local construia la rejilla entera de cada dimension discreta, unos 16
+    bytes por valor del rango: con un entero en [0, 2e7], unos 300 MB de pico, y con uno en
+    [0, 2**31 - 1] no terminaba. El rango de aqui basta para verlo sin poner en riesgo la memoria
+    de la maquina con el codigo de antes."""
+    import tracemalloc
+
+    from metagen.metaheuristics import GaussianProcessSearch
+
+    dominio = Domain()
+    dominio.define_integer("n", 0, 2 * 10 ** 7)
+    dominio.define_real("x", 0.0, 1.0)
+    tracemalloc.start()
+    try:
+        GaussianProcessSearch(dominio, lambda solucion: solucion["x"] + solucion["n"] / 2e7,
+                              max_evaluations=14, seed=0).run()
+        _, pico = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert pico < 50 * 2 ** 20, f"pico de {pico / 2 ** 20:.0f} MB"
+
+
+# --------------------------------------------------------------------------------
+# P-14: un ajuste fallido del proceso gaussiano no dejaba rastro (AUD-011 de la auditoria
+# cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_p14_un_ajuste_fallido_del_proceso_gaussiano_avisa(monkeypatch, caplog):
+    """P-14: si el ajuste de los parametros del nucleo fallaba, `fit_regressor` seguia con los
+    parametros por defecto sin registrar nada, y la busqueda perdia calidad de modelo sin que se
+    supiera."""
+    import logging
+
+    import numpy as np
+
+    from metagen.metaheuristics.gp import regressor as modulo
+
+    def falla(self, deterministic=False, gtol=1e-2):
+        raise RuntimeError("ajuste forzado a fallar")
+
+    monkeypatch.setattr(modulo.GaussianProcessRegressor, "fit", falla)
+    X = np.random.default_rng(0).random((6, 2))
+    y = X.sum(axis=1)
+    with caplog.at_level(logging.WARNING, logger="metagen_logger"):
+        ajustado = modulo.fit_regressor(X, y, np.zeros(2, dtype=bool))
+    assert ajustado.kernel_scale == 1.0
+    assert any("ajuste forzado a fallar" in registro.getMessage() for registro in caplog.records)
+
+
+# --------------------------------------------------------------------------------
+# F-88: el codigo traducido de Optuna (MIT) no llevaba su aviso de licencia en el paquete
+# (AUD-005 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_f88_el_paquete_gp_lleva_la_licencia_de_optuna():
+    """F-88: los modulos de `gp/` traducen partes de Optuna, que es MIT, y solo lo citaban en un
+    comentario de una linea: el aviso de copyright y el texto del permiso no viajaban con el
+    paquete. Van en la cabecera de `metagen/metaheuristics/gp/__init__.py`, que se distribuye
+    siempre; `license-files` sigue siendo solo `LICENSE` (P-01)."""
+    import metagen.metaheuristics.gp as gp
+
+    cabecera = pathlib.Path(gp.__file__).read_text(encoding="utf-8")
+    texto = " ".join(linea.lstrip("# ").strip() for linea in cabecera.splitlines())
+    assert "Copyright (c) 2018 Preferred Networks, Inc." in texto
+    assert ("The above copyright notice and this permission notice shall be included in all copies or "
+            "substantial portions of the Software.") in texto
+    assert "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND" in texto
+
+
+# --------------------------------------------------------------------------------
+# F-84: la cache `_points` de GaussianProcessSearch entraba en el checkpoint y en la
+# descripcion de la configuracion (AUD-001 de la auditoria cientifica del 30 de noviembre
+# de 2026).
+# --------------------------------------------------------------------------------
+
+def test_f84_gp_continua_desde_el_checkpoint_de_un_segundo_run(tmp_path):
+    """F-84: `_reset_run_state` describe la configuracion antes de que GaussianProcessSearch
+    vacie su cache `_points`, que no estaba en `_NOT_CHECKPOINTED`. En un segundo `run()` del
+    mismo objeto la descripcion llevaba la cache del primero, y un objeto nuevo con la misma
+    configuracion rechazaba el checkpoint: «belongs to another run: _points differ»."""
+    import pickle
+
+    from metagen.metaheuristics import GaussianProcessSearch
+
+    def dominio():
+        d = Domain()
+        d.define_real("x", -5.0, 5.0)
+        d.define_real("y", -5.0, 5.0)
+        return d
+
+    def fitness(solucion):
+        return solucion["x"] ** 2 + solucion["y"] ** 2
+
+    ruta = str(tmp_path / "gp.ckpt")
+    parametros = dict(max_iterations=6, population_size=5, seed=1, checkpoint=ruta)
+    primero = GaussianProcessSearch(dominio(), fitness, **parametros)
+    primero.run()
+    assert not os.path.exists(ruta)  # una ejecucion que termina borra su checkpoint
+    llamadas = []
+
+    def se_corta(solucion):
+        llamadas.append(1)
+        if len(llamadas) == 8:
+            primero.request_stop()
+        return fitness(solucion)
+
+    primero.fitness_function = se_corta
+    primero.run()
+    with open(ruta, "rb") as fichero:
+        assert "_points" not in pickle.load(fichero)["algorithm"]
+    reanudado = GaussianProcessSearch(dominio(), fitness, **parametros).run()
+    sin_pausa = GaussianProcessSearch(dominio(), fitness, max_iterations=6, population_size=5, seed=1).run()
+    assert reanudado.get_fitness() == sin_pausa.get_fitness()
+
+
+# --------------------------------------------------------------------------------
+# F-85: GaussianProcessSearch iba de 8 a 54 veces mas lento sin threadpoolctl, que el
+# paquete no declaraba (AUD-002 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_f85_threadpoolctl_es_una_dependencia_del_paquete():
+    """F-85: `_one_blas_thread` limitaba el BLAS a un hilo con `threadpoolctl` y, si no estaba,
+    seguia sin avisar en el camino lento: mismo resultado, entre 8 y 54 veces mas tiempo. No
+    estaba en `dependencies` ni en ningun extra; solo llegaba con scikit-learn. Ahora es una
+    dependencia, y el job `minimum` del CI la instala en su cota inferior."""
+    dependencias = _pyproject()["project"]["dependencies"]
+    assert any(re.match(r"threadpoolctl\s*>=", dependencia) for dependencia in dependencias)
+    cota = next(dependencia for dependencia in dependencias if dependencia.startswith("threadpoolctl"))
+    minimas = (_raiz_del_repo() / "constraints" / "minimum.txt").read_text()
+    assert f"threadpoolctl=={cota.split('>=')[1].strip()}" in minimas.splitlines()
+
+
+# --------------------------------------------------------------------------------
+# F-86: GaussianProcessSearch calculaba que dimensiones estan activas recorriendo en Python
+# todas las dimensiones en cada evaluacion de la adquisicion (AUD-003 de la auditoria
+# cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_f86_la_busqueda_local_de_gp_no_recalcula_la_actividad_en_cada_evaluacion(monkeypatch):
+    """F-86: cada evaluacion de la adquisicion pasaba por `Layout.active`, que recorria en Python
+    las 291 dimensiones del dominio completo de los tests: el 72 % del tiempo de una busqueda.
+    La actividad de un punto solo depende de las dimensiones que la deciden, asi que la busqueda
+    local la calcula una vez por punto y la rehace solo cuando se mueve una de ellas."""
+    from conftest import build_full_domain
+
+    from metagen.metaheuristics import GaussianProcessSearch
+    from metagen.metaheuristics.gp import acquisition, encoding
+
+    cuentas = {"activa": 0, "evaluacion": 0}
+    activa, evalua = encoding.Layout.active, acquisition.LogExpectedImprovement._evaluate
+
+    def activa_contada(self, puntos):
+        cuentas["activa"] += 1
+        return activa(self, puntos)
+
+    def evalua_contada(self, *argumentos):
+        cuentas["evaluacion"] += 1
+        return evalua(self, *argumentos)
+
+    monkeypatch.setattr(encoding.Layout, "active", activa_contada)
+    monkeypatch.setattr(acquisition.LogExpectedImprovement, "_evaluate", evalua_contada)
+    GaussianProcessSearch(build_full_domain(), lambda solucion: len(repr(solucion)) % 97 / 97.0,
+                          population_size=4, max_iterations=2, seed=0).run()
+    assert cuentas["activa"] * 5 < cuentas["evaluacion"], cuentas
+
+
+def test_f86_la_actividad_vectorizada_es_la_de_cada_dimension():
+    """F-86: `Layout.active` comprueba cada requisito distinto una vez y combina; da lo mismo que
+    la definicion, dimension a dimension (condiciones, longitudes y estructuras anidadas)."""
+    import numpy as np
+    from conftest import build_full_domain
+
+    from metagen.metaheuristics.gp.encoding import Layout
+
+    def por_dimension(disposicion, puntos):
+        activa = np.ones(puntos.shape, dtype=bool)
+        for indice, slot in enumerate(disposicion.slots):
+            for clase, fuente, valor in slot.requires:
+                decodificado = disposicion._decoded(fuente, puntos[:, fuente])
+                if clase == "condition":
+                    activa[:, indice] &= disposicion._satisfies(fuente, decodificado, valor)
+                else:
+                    activa[:, indice] &= activa[:, fuente] & (decodificado > valor)
+        return activa
+
+    condicional = Domain()
+    condicional.define_categorical("modo", ["a", "b", "c"])
+    condicional.define_integer("k", 0, 5)
+    condicional.define_dynamic_structure("v", 1, 4)
+    condicional.set_structure_to_integer("v", 0, 3)
+    condicional.define_real("r", 0.0, 1.0)
+    condicional.set_condition("r", "modo", ["b", "c"])
+    condicional.define_real("q", 0.0, 1.0)
+    condicional.set_condition("q", "k", [1, 3])
+    generador = np.random.default_rng(0)
+    for dominio in (build_full_domain(), condicional):
+        disposicion = Layout(dominio)
+        for _ in range(50):
+            puntos = disposicion.sample(8, generador)
+            puntos += generador.normal(0.0, 0.3, puntos.shape) * ~disposicion.is_categorical
+            assert (disposicion.active(puntos) == por_dimension(disposicion, puntos)).all()
+
+
+# --------------------------------------------------------------------------------
+# F-89: los dos cuadernos del benchmark del articulo no se ejecutaban enteros por tres
+# celdas de prueba sueltas al final (AUD-006 de la auditoria cientifica del 30 de
+# noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("cuaderno", ["experimentation.ipynb", "experimentation_ml.ipynb"])
+def test_f89_los_cuadernos_del_benchmark_no_usan_nombres_sin_definir(cuaderno):
+    """F-89: detras de las celdas que dan las tablas y figuras quedaban tres celdas de prueba:
+    `np.roll` sin `shift` (TypeError) y `moving_average`, que no estaba definida en ningun sitio
+    (NameError), asi que «ejecutar todo» se paraba. Los cuadernos necesitan Optuna e Hyperopt y
+    escriben ficheros, asi que no se ejecutan aqui: se leen."""
+    import ast
+    import builtins
+    import json
+    import symtable
+
+    celdas = json.loads((_raiz_del_repo() / "benchmark" / cuaderno).read_text(encoding="utf-8"))["cells"]
+    codigo = "\n\n".join("".join(celda["source"]) for celda in celdas if celda["cell_type"] == "code")
+    tabla = symtable.symtable(codigo, cuaderno, "exec")
+    definidos = {simbolo.get_name() for simbolo in tabla.get_symbols()
+                 if simbolo.is_assigned() or simbolo.is_imported()} | set(dir(builtins))
+
+    def sin_definir(tabla):
+        for simbolo in tabla.get_symbols():
+            leido_de_fuera = simbolo.is_global() or tabla.get_type() == "module"
+            if simbolo.is_referenced() and leido_de_fuera and simbolo.get_name() not in definidos:
+                yield simbolo.get_name()
+        for hija in tabla.get_children():
+            yield from sin_definir(hija)
+
+    assert sorted(set(sin_definir(tabla))) == []
+    sin_shift = [nodo.lineno for nodo in ast.walk(ast.parse(codigo))
+                 if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)
+                 and nodo.func.attr == "roll" and len(nodo.args) + len(nodo.keywords) < 2]
+    assert sin_shift == []
+
+
+# --------------------------------------------------------------------------------
+# P-13: la varianza posterior del proceso gaussiano se recortaba a cero pero su gradiente no
+# (AUD-009 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_p13_donde_la_varianza_se_recorta_su_gradiente_es_cero():
+    """P-13: `posterior` recorta a cero una varianza que el redondeo deja negativa, pero devolvia
+    el gradiente de la varianza sin recortar, que la adquisicion dividia por 2e-12. No se ha visto
+    pasar con el codigo del paquete, asi que el test fuerza el caso: con la Cholesky a la mitad, la
+    varianza sale negativa en los puntos observados."""
+    import numpy as np
+
+    from metagen.metaheuristics.gp.regressor import fit_regressor
+
+    generador = np.random.default_rng(0)
+    X = generador.random((8, 2))
+    y = np.sin(3.0 * X).sum(axis=1)
+    y = (y - y.mean()) / y.std()
+    regresor = fit_regressor(X, y, np.zeros(2, dtype=bool), deterministic=True)
+    regresor._cholesky = regresor._cholesky * 0.5
+    _, varianza, _, gradiente = regresor.posterior(X, np.arange(2))
+    recortada = varianza == 0.0
+    assert recortada.any()
+    assert (gradiente[recortada] == 0.0).all()
+
+
+# --------------------------------------------------------------------------------
+# P-15: docstrings vacias o que describian otra cosa (AUD-012 de la auditoria cientifica del
+# 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_p15_las_docstrings_describen_lo_que_hace_cada_tipo():
+    """P-15: los tipos de TPE tenian docstrings vacias o copiadas de otra clase («to a random
+    category» en un entero), la de `Integer`, que se publica, hablaba de una variable categorica,
+    y los parametros de `calculate_exploration_rate` se llamaban como lo que no reciben."""
+    import inspect
+
+    from metagen.framework.solution.types.integer import Integer
+    from metagen.framework.solution.types.real import Real
+    from metagen.metaheuristics.simulated_annealing.simulated_annealing import calculate_exploration_rate
+    from metagen.metaheuristics.tpe.tpe_tools import TPECategorical, TPEInteger, TPEReal
+
+    for objeto in (TPEInteger, TPEReal, TPECategorical, TPEInteger.resample, TPEReal.resample,
+                   TPECategorical.resample):
+        assert (inspect.getdoc(objeto) or "").strip(), objeto
+    assert "categor" not in inspect.getdoc(TPEInteger).lower()
+    assert "categor" not in inspect.getdoc(TPEInteger.resample).lower()
+    assert "categorical" not in inspect.getdoc(Integer.__init__)
+    # La de `Real`, que tambien se publica, decia lo mismo; el auditor no la vio.
+    assert "categorical" not in inspect.getdoc(Real.__init__)
+    # Y la de `Structure` decia «The Real class» (encontrada al documentar OF-14, 1 dic 2026).
+    from metagen.framework.solution.types.structure import Structure
+    assert inspect.getdoc(Structure.__init__).startswith("The Structure class")
+    assert list(inspect.signature(calculate_exploration_rate).parameters) == [
+        "current_fitness", "neighbor_fitness", "temperature"]
+
+
+# --------------------------------------------------------------------------------
+# P-16: avisos menores de pylint y ruff (AUD-013 de la auditoria cientifica del 30 de
+# noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_p16_todo_open_de_texto_del_paquete_dice_su_codificacion():
+    """P-16: el historial de `_budget.py` y de TriGen se abria sin `encoding`, asi que dependia de
+    la configuracion regional de la maquina. Hoy solo escribe ASCII (`json.dumps` lo escapa), pero
+    un `open` de texto del paquete dice siempre su codificacion. El resto de P-16 (importaciones y
+    variables sin usar) lo vigila `ruff --select F` en el CI."""
+    import ast
+
+    sin_codificacion = []
+    for fichero in sorted((_raiz_del_repo() / "src" / "metagen").rglob("*.py")):
+        for nodo in ast.walk(ast.parse(fichero.read_text(encoding="utf-8"))):
+            if not (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id == "open"):
+                continue
+            modo = nodo.args[1] if len(nodo.args) > 1 else next(
+                (clave.value for clave in nodo.keywords if clave.arg == "mode"), None)
+            binario = isinstance(modo, ast.Constant) and "b" in str(modo.value)
+            if not binario and not any(clave.arg == "encoding" for clave in nodo.keywords):
+                sin_codificacion.append(f"{fichero.relative_to(_raiz_del_repo())}:{nodo.lineno}")
+    assert sin_codificacion == []
+
+
+# --------------------------------------------------------------------------------
+# P-17: el analisis estatico del CI no miraba `test/`, `examples/` ni `benchmark/` (AUD-014
+# de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_p17_el_job_lint_mira_los_tests_los_ejemplos_y_los_cuadernos():
+    """P-17: `ruff check src --select F` dejaba fuera los tests, los ejemplos y los cuadernos del
+    benchmark, donde estaban los 54 avisos que P-16 y F-89 limpiaron, entre ellos el nombre sin
+    definir que paraba los cuadernos. Los cuadernos, material del articulo, se miran solo por
+    nombres sin definir (decision de David, 30 nov)."""
+    texto = (_raiz_del_repo() / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    lineas = texto.splitlines()
+    inicio = next(i for i, linea in enumerate(lineas) if linea.rstrip() == "  lint:")
+    fin = next((i for i in range(inicio + 1, len(lineas))
+                if lineas[i].startswith("  ") and not lineas[i].startswith("   ")), len(lineas))
+    ordenes = [linea.split("run:", 1)[1].strip() for linea in lineas[inicio:fin] if "run: ruff check" in linea]
+    assert any(set("src test examples".split()) <= set(orden.split()) and orden.endswith("--select F")
+               for orden in ordenes), ordenes
+    assert any(orden.split()[2] == "benchmark" and "F821" in orden for orden in ordenes), ordenes
+
+
+# --------------------------------------------------------------------------------
+# A-15: en GaussianProcessSearch, un subconjunto de tamano fijo no se movia en la busqueda
+# local de la adquisicion (AUD-015 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_a15_la_busqueda_local_de_gp_mueve_un_subconjunto_de_tamano_fijo():
+    """A-15: la busqueda local cambiaba un elemento cada vez; con `min_size == max_size` todo
+    cambio altera el tamano y la adquisicion vale menos infinito, asi que el subconjunto salia
+    solo del muestreo de Sobol. Con intercambios (un elemento sale y otro entra), la busqueda local
+    llega al subconjunto que mas puntua. La adquisicion de aqui puntua la cercania a un objetivo."""
+    import numpy as np
+
+    from metagen.metaheuristics.gp import acquisition
+    from metagen.metaheuristics.gp.encoding import Layout
+
+    class Cercania:
+        def __init__(self, disposicion, objetivo):
+            self.layout, self.objetivo = disposicion, objetivo
+            self.length_scales = np.ones(disposicion.dimension)
+
+        def values(self, puntos, active=None):
+            canonicos, _ = self.layout.canonical(puntos)
+            valores = -np.abs((canonicos >= 0.5).astype(float) - self.objetivo).sum(axis=1)
+            return np.where(self.layout.valid(canonicos), valores, -np.inf)
+
+    dominio = Domain()
+    dominio.define_subset("s", list(range(30)), 10, 10)
+    disposicion = Layout(dominio)
+    objetivo = np.zeros(30)
+    objetivo[:10] = 1.0
+    puntuacion = Cercania(disposicion, objetivo)
+    inicio = disposicion.sample(1, np.random.default_rng(0))[0]
+    assert puntuacion.values(inicio[None, :])[0] < 0.0
+    _, valor = acquisition._local_search(puntuacion, inicio, 1e-4)
+    assert valor == 0.0
+
+
+# --------------------------------------------------------------------------------
+# A-14: en distribuido global, cada trozo ajustaba el proceso gaussiano con solo su parte del
+# historial (AUD-008 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_a14_gp_distribuido_global_propone_desde_todo_el_historial(ray_runtime, monkeypatch):
+    """A-14: el reparto comun barajaba el historial y daba un trozo a cada CPU, y cada trabajador
+    ajustaba su proceso con su trozo y con el mejor de ese trozo como umbral. Ahora el proceso
+    principal ajusta uno con todo el historial y propone una solucion por trozo, con las
+    anteriores tomadas al mejor valor visto; los trabajadores solo evaluan."""
+    from metagen.metaheuristics import GaussianProcessSearch
+
+    propuestas = []
+    original = GaussianProcessSearch.propose_batch
+
+    def espia(self, historial, cuantas):
+        soluciones = original(self, historial, cuantas)
+        propuestas.append((len(historial), [repr(solucion) for solucion in soluciones]))
+        return soluciones
+
+    monkeypatch.setattr(GaussianProcessSearch, "propose_batch", espia)
+
+    def esfera(solucion):
+        return solucion["x"] ** 2 + solucion["y"] ** 2
+
+    dominio = Domain()
+    dominio.define_real("x", -5.0, 5.0)
+    dominio.define_real("y", -5.0, 5.0)
+    busqueda = GaussianProcessSearch(dominio, esfera, population_size=6, max_iterations=3, distributed=True,
+                                     seed=0)
+    busqueda.run()
+    assert [tamano for tamano, _ in propuestas] == [6, 8, 10]
+    assert all(len(lote) == 2 and len(set(lote)) == 2 for _, lote in propuestas)
+    assert busqueda.evaluations == 6 + 3 * 2
+
+
+# --------------------------------------------------------------------------------
+# A-13: KernelTPE puntuaba un entero o un real con paso con la densidad en el punto, no con
+# la masa de su celda (AUD-016 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_a13_un_entero_mas_frecuente_entre_los_mejores_puntua_a_favor():
+    """A-13: la anchura minima de los nucleos depende de cuantas observaciones tiene cada lado, asi
+    que en un entero de rango corto con valores repetidos los nucleos de los peores eran mucho mas
+    estrechos que el paso. Con un 60 % de los mejores en el 2 frente a un 40 % de los peores, el 2
+    puntuaba en contra (log l/g = -0,95 con la densidad en el punto); con la masa de su celda, a
+    favor."""
+    from metagen.metaheuristics.tpe.kernel_tpe import _NumericModel
+
+    mejores = [2] * 6 + [0] * 4
+    peores = [2] * 16 + [0] * 24
+    l = _NumericModel(0.0, 4.0, None, True, mejores, 1.0)
+    g = _NumericModel(0.0, 4.0, None, True, peores, 1.0)
+    assert l.log_density(2) - g.log_density(2) > 0.0

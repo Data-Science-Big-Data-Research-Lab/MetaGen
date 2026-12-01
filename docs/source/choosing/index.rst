@@ -44,10 +44,17 @@ Which one to use
     * - |kernel_tpe|
       - A Tree-structured Parzen Estimator that models each variable with a mixture of kernels and makes **one evaluation per iteration**, the candidate that maximizes l(x)/g(x); for fitness functions that are expensive to evaluate.
       - ``population_size × (warmup_iterations + 1) + max_iterations``
+    * - |gp|
+      - Bayesian optimization: it fits a Gaussian process to every solution evaluated and makes **one evaluation per iteration**, the solution that maximizes the expected improvement; for fitness functions that are expensive to evaluate and budgets of a few hundred evaluations at most.
+      - ``population_size + max_iterations``
     * - |cvoa| and |probabilistic_cvoa|
       - The Coronavirus Optimization Algorithm, with two strain classes that differ in how deaths, superspreaders and isolation are decided. Run through a launcher (see :ref:`the section below <choosing/index:Running CVOA>`).
       - set by the pandemic, not by a parameter
 
+
+**Tuning hyperparameters on a short budget.** When every evaluation trains a model and the budget is a few dozen or a few hundred evaluations, start with |gp| or |kernel_tpe|: their models take in every evaluation as soon as it is made, so each one informs the next candidate from the first iterations on. |gp| models how the variables act together and suits the smallest budgets; its own cost grows with the cube of the evaluations made, while |kernel_tpe| stays cheap for budgets of thousands. The genetic algorithms, |sa|, |hc| and |ts| make the most of budgets in the hundreds.
+
+**The memetic algorithm suits longer runs.** |mm| refines every child with a local search, so one of its iterations costs many evaluations. With a budget of a few dozen evaluations it gets through very few iterations, and since the limits are checked between iterations (see :ref:`choosing/index:Setting a budget`), the last one can take it well past ``max_evaluations``.
 
 **The genetic algorithms need their connector.** |ga|, |ssga| and |mm| cross solutions over, so their domain is created with ``Domain(connector=GAConnector())``; with a plain ``Domain()`` their constructor raises an error that says so. Every other metaheuristic takes a plain ``Domain()``.
 

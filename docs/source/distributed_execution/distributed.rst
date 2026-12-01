@@ -63,7 +63,7 @@ returned, and ``HillClimbing``, ``TabuSearch`` and ``SA`` keep the fresh candida
 Two things follow:
 
 - **The budget of an iteration does not grow with the number of CPUs**, save in
-  ``SSGA`` and ``KernelTPE``, which spend more with more slices. Each worker
+  ``SSGA``, ``KernelTPE`` and ``GaussianProcessSearch``, which spend more with more slices. Each worker
   produces as many candidates as individuals it received, and TPE shares its candidate
   pool among the slices, so ``HillClimbing``, ``TabuSearch`` and TPE cost exactly what
   they cost sequentially; TPE as long as its pool holds at least as many candidates as
@@ -72,8 +72,8 @@ Two things follow:
   for next to its two elites, so they cost the same when the slices hold an odd number of
   individuals and two children more per iteration when they hold an even one; ``RandomSearch`` keeps one elite copy
   per slice and mutates one individual fewer per slice; ``SSGA`` breeds its two
-  children in every slice, and ``KernelTPE``, which evaluates one candidate per
-  iteration, evaluates one per slice. For example, with a population of 10 over 15
+  children in every slice, and ``KernelTPE`` and ``GaussianProcessSearch``, which evaluate one
+  candidate per iteration, evaluate one per slice. For example, with a population of 10 over 15
   iterations on two CPUs, a run of ``GA`` makes 130 evaluations both sequentially and
   distributed, and 98 and 128 with a population of 8; ``RandomSearch`` 145 and 130, and
   ``SSGA`` 40 and 70.

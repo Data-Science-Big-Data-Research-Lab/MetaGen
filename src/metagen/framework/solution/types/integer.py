@@ -26,12 +26,13 @@ from metagen.framework.rng import get_rng
 
 
 class Integer(BaseType):
+    """An integer variable of a solution, within the range of its definition and on the grid of its step, if any."""
 
     def __init__(self, definition: IntegerDefinition, connector=None) -> None:
         """
         The Integer class inherits from the BaseType class and represents an integer variable.
 
-        :param definition: An instance of `IntegerDefinition` class representing the definition of the categorical variable.
+        :param definition: An instance of `IntegerDefinition` class representing the definition of the integer variable.
         :type definition: `IntegerDefinition`
         """
 

@@ -3,7 +3,6 @@ cells in order, in one namespace, without the cell that installs the package fro
 any other line for the shell or IPython. The one that needs TensorFlow is skipped where it
 is not installed."""
 import json
-import os
 from pathlib import Path
 
 import pytest

@@ -9,7 +9,7 @@ import textwrap
 import pytest
 
 from metagen.framework import Domain
-from metagen.metaheuristics import (GA, SA, SSGA, HillClimbing, KernelTPE, Memetic,
+from metagen.metaheuristics import (GA, SA, SSGA, GaussianProcessSearch, HillClimbing, KernelTPE, Memetic,
                                     RandomSearch, TabuSearch, TPE)
 from metagen.metaheuristics.base import Metaheuristic
 from metagen.metaheuristics.genetic.genetic_tools import GAConnector
@@ -37,6 +37,7 @@ ALGORITHMS = {
     "Memetic": lambda **kw: Memetic(_domain(GAConnector()), kw.pop("fitness"), max_iterations=8, **kw),
     "TPE": lambda **kw: TPE(_domain(), kw.pop("fitness"), max_iterations=8, **kw),
     "KernelTPE": lambda **kw: KernelTPE(_domain(), kw.pop("fitness"), max_iterations=8, **kw),
+    "GaussianProcessSearch": lambda **kw: GaussianProcessSearch(_domain(), kw.pop("fitness"), max_iterations=8, **kw),
 }
 
 

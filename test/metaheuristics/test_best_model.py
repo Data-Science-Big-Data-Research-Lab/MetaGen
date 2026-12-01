@@ -11,12 +11,13 @@ import types
 import pytest
 
 from metagen.framework import Domain
-from metagen.metaheuristics import (GA, SA, SSGA, TPE, GAConnector, HillClimbing, KernelTPE, Memetic,
-                                    RandomSearch, TabuSearch)
+from metagen.metaheuristics import (GA, SA, SSGA, TPE, GAConnector, GaussianProcessSearch, HillClimbing, KernelTPE,
+                                    Memetic, RandomSearch, TabuSearch)
 from conftest import ALGORITHMS, GENETIC
 
 OPTIONS = {RandomSearch: {}, GA: {}, SSGA: {}, SA: {}, HillClimbing: {}, TabuSearch: {},
-           TPE: dict(warmup_iterations=1, candidate_pool_size=4), KernelTPE: dict(warmup_iterations=1), Memetic: {}}
+           TPE: dict(warmup_iterations=1, candidate_pool_size=4), KernelTPE: dict(warmup_iterations=1), Memetic: {},
+           GaussianProcessSearch: {}}
 
 
 def _domain(algorithm) -> Domain:

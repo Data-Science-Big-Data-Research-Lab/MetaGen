@@ -160,9 +160,17 @@ class CubeShape(Shape):
         self.ordered: Tuple[int, ...] = tuple(sorted(set(int(dimension) for dimension in ordered)))
 
     def domain(self, shape: Sequence[int], sizes: Sizes) -> Domain:
+        """
+        The search space of a cube, as :py:func:`tricluster_domain` builds it: a subset per dimension without
+        order, a start and a length per dimension with one.
+        """
         return tricluster_domain(shape, sizes, self.ordered)
 
     def to_solution(self, tricluster: Tricluster, domain: Domain) -> Solution:
+        """
+        The solution of the domain that stands for a cube: its positions in a dimension without order, and the
+        first of them and how many there are in one with order.
+        """
         solution = solution_class(domain)(domain, connector=domain.get_connector())
         for dimension, (axis, positions) in enumerate(zip(AXES, (tricluster.genes, tricluster.conditions,
                                                                   tricluster.times))):
@@ -174,6 +182,10 @@ class CubeShape(Shape):
         return solution
 
     def from_solution(self, solution: Solution) -> Tricluster:
+        """
+        The cube a solution stands for; in a dimension with order, a window whose start is moved back, if
+        needed, so that the window fits in the dimension.
+        """
         parts: List[Sequence[int]] = []
         for dimension, axis in enumerate(AXES):
             if dimension in self.ordered:
@@ -188,12 +200,18 @@ class CubeShape(Shape):
         return Tricluster(parts[0], parts[1], parts[2])
 
     def scattered(self, shape: Sequence[int], sizes: Sizes) -> Tricluster:
+        """
+        A cube drawn at random over the whole cube, as :py:func:`scattered` draws it, with a window in each
+        dimension with order.
+        """
         return scattered(shape, sizes, self.ordered)
 
     def block(self, shape: Sequence[int], sizes: Sizes) -> Tricluster:
+        """A cube of consecutive positions in each dimension, drawn at random as :py:func:`block` draws it."""
         return block(shape, sizes)
 
     def hierarchical(self, hierarchy: DataHierarchy, sizes: Sizes) -> Tricluster:
+        """A cube of the least explored positions, as :py:func:`hierarchical` draws it."""
         return hierarchical(hierarchy, sizes, self.ordered)
 
     def grow(self, tricluster: Tricluster, score: Callable[[Tricluster], float], sizes: Sizes,
@@ -201,10 +219,18 @@ class CubeShape(Shape):
              adding_genes: Optional[Callable[[Tricluster, List[int]], Optional[Any]]] = None,
              moving_pixels: Optional[Callable[[Tricluster, List[plane.Pixel], List[plane.Pixel]], Optional[Any]]] = None
              ) -> Tuple[Tricluster, int]:
+        """
+        The cube grown by :py:func:`grow`, which keeps a window in each dimension with order, and how many
+        triclusters were scored. ``moving_pixels`` is not used.
+        """
         return grow(tricluster, score, sizes, shape, pruning=pruning, adding_genes=adding_genes,
                     ordered=self.ordered)
 
     def chance(self, shape: Sequence[int], size: Sequence[int]) -> Tricluster:
+        """
+        A random cube of a size, drawn with MetaGen's NumPy generator: that many positions of each dimension
+        without order, and a window of that many, every start as likely, in each dimension with one.
+        """
         rng = get_numpy_rng()
         parts: List[Any] = []
         for dimension, (extent, count) in enumerate(zip(shape, size)):
@@ -337,6 +363,13 @@ class PrismShape(Shape):
         return self.seeds is None or self.measured_size(tricluster)[0] >= self.pixels[0]
 
     def domain(self, shape: Sequence[int], sizes: Sizes) -> Domain:
+        """
+        The search space of a prism: its seed pixel (``seed_x`` and ``seed_y``, or ``seed``, its place among the
+        pixels a surface may start at, when some are blocked), its steps of growth, a dynamic structure of integers,
+        and the start and the length of its window of times.
+
+        :raises ValueError: if pixels are blocked and no surface of the fewest pixels fits in the free ones.
+        """
         rows, columns, times = shape
         low, high = self.pixels
         domain = Domain(_PrismConnector())
@@ -357,6 +390,12 @@ class PrismShape(Shape):
         return domain
 
     def to_solution(self, tricluster: Tricluster, domain: Domain) -> Solution:
+        """
+        The solution of the domain that stands for a prism: the seed and the steps that grow its surface, and the
+        start and the length of its window.
+
+        :raises ValueError: if pixels are blocked and the seed of the surface is not a pixel a surface may start at.
+        """
         solution = solution_class(domain)(domain, connector=domain.get_connector())
         pixels, times = prism_parts(tricluster)
         seed, steps = plane.encode(self._extent(solution), self.neighborhood, self.box, pixels, self.blocked)
@@ -374,6 +413,10 @@ class PrismShape(Shape):
         return solution
 
     def from_solution(self, solution: Solution) -> Tricluster:
+        """
+        The prism a solution stands for: the surface its seed and its steps grow, over its window of times, whose
+        start is moved back, if needed, so that the window fits.
+        """
         length = int(solution["times_length"])
         extent = _bounds(solution, "times_start")[1] + _bounds(solution, "times_length")[0]
         start = min(int(solution["times_start"]), extent - length)
@@ -389,6 +432,10 @@ class PrismShape(Shape):
         return _bounds(solution, "seed_x")[1] + 1, _bounds(solution, "seed_y")[1] + 1
 
     def scattered(self, shape: Sequence[int], sizes: Sizes) -> Tricluster:
+        """
+        A prism drawn at random: a surface grown in random order from a random seed to a number of pixels within
+        its bounds, over a random window of the times.
+        """
         rows, columns, times = shape
         rng = get_rng()
         seed = (rng.randrange(rows), rng.randrange(columns)) if self.seeds is None else rng.choice(self.seeds)
@@ -397,6 +444,11 @@ class PrismShape(Shape):
         return prism(pixels, random_window(times, rng.randint(*sizes[2])))
 
     def block(self, shape: Sequence[int], sizes: Sizes) -> Tricluster:
+        """
+        A rectangle of pixels within the bounds of the pixels and the box, placed at random, over a random window
+        of the times; a prism drawn as :py:meth:`scattered` draws it when no rectangle fits or the one drawn covers
+        a blocked pixel.
+        """
         rows, columns, times = shape
         rectangles = _rectangles(self.pixels, self.box or (rows, columns), (rows, columns))
         if not rectangles:
@@ -411,7 +463,11 @@ class PrismShape(Shape):
         return prism(pixels, random_window(times, rng.randint(*sizes[2])))
 
     def hierarchical(self, hierarchy: DataHierarchy, sizes: Sizes) -> Tricluster:
-        rows, columns, times = (len(levels) for levels in hierarchy.levels)
+        """
+        A prism of what the triclusters found have explored least: the window of the times of the lowest levels,
+        and a surface grown from one of the least held pixels by taking the least held neighbor each time.
+        """
+        rows, columns, _ = (len(levels) for levels in hierarchy.levels)
         rng = get_rng()
         window = hierarchy.draw(2, rng.randint(*sizes[2]), window=True)
         if hierarchy.cells is not None:
@@ -506,6 +562,12 @@ class PrismShape(Shape):
             surface, start, end = best[1]
 
     def chance(self, shape: Sequence[int], size: Sequence[int]) -> Tricluster:
+        """
+        A random prism of a number of pixels and of times, drawn with MetaGen's NumPy generator: a surface grown in
+        random order from a random seed, with no bound of the box, over a window of the times, every start as
+        likely. When pixels are blocked, the seed is a free pixel of a free piece of the plane that holds that
+        many pixels.
+        """
         rows, columns, times = shape
         count, length = int(size[0]), int(size[1])
         rng = get_numpy_rng()
@@ -546,10 +608,16 @@ class PrismShape(Shape):
         return side, side, times / references[2]
 
     def values(self, cube: Cube, tricluster: Tricluster) -> Optional[np.ndarray]:
+        """The values of a prism as (pixels, 1, times): each pixel a series along the window."""
         rows, columns, times = prism_arrays(tricluster)
         return cube.values[rows[:, None], columns[:, None], np.asarray(times)[None, :]][:, None, :]
 
     def check_measure(self, measure: str, views: str) -> None:
+        """
+        Check that a quality term can measure a prism: only ``msl`` or ``lsl``, with ``views='time'``.
+
+        :raises ValueError: if it cannot.
+        """
         if measure not in ("msl", "lsl") or views != "time":
             raise ValueError(f"A prism is measured by its pixels as series along its window, with measure 'msl' "
                              f"or 'lsl' and views='time', not measure={measure!r} and views={views!r}: the order "

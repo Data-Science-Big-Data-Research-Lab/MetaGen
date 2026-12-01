@@ -33,6 +33,30 @@ from metagen.metaheuristics.tools import solution_class
 def run_strain(global_state: LocalPandemicState, domain: Domain, fitness_function: Callable[[Solution], float],
                strain_properties: StrainProperties, update_isolated: bool = False, log_dir: Optional[str] = None,
                strain_class: type[CVOA] = CVOA, seed: Optional[int] = None) -> Solution:
+    """
+    Build one strain on the shared state, run it and return the best solution it found. With a
+    seed, the strain draws from generators of its own for the thread, seeded with it; without
+    one, from the generators already in use.
+
+    :param global_state: The state every strain of the pandemic shares.
+    :type global_state: LocalPandemicState
+    :param domain: The problem domain.
+    :type domain: Domain
+    :param fitness_function: Function to evaluate solutions.
+    :type fitness_function: Callable[[Solution], float]
+    :param strain_properties: The parameters of the strain.
+    :type strain_properties: StrainProperties
+    :param update_isolated: Passed on to the strain.
+    :type update_isolated: bool, optional
+    :param log_dir: Directory the TensorBoard logs are written to. None, the default, writes nothing.
+    :type log_dir: str or None, optional
+    :param strain_class: The class the strain is built from (default is CVOA).
+    :type strain_class: type[CVOA], optional
+    :param seed: The seed of the strain's own generators, or None.
+    :type seed: int or None, optional
+    :return: The best solution the strain found.
+    :rtype: Solution
+    """
     if seed is None:
         return strain_class(global_state, domain, fitness_function, strain_properties, update_isolated, log_dir).run()
     with own_generators(seed):

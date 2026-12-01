@@ -42,6 +42,30 @@ from metagen.metaheuristics.tools import solution_class
 def run_strain(seed: int, global_state: PandemicStateHandle, domain: Domain,
                fitness_function: Callable[[Solution], float], strain_properties: StrainProperties,
                update_isolated: bool, log_dir: Optional[str], strain_class: type[CVOA]) -> Solution:
+    """
+    The Ray task that runs one strain: it seeds the generators of its worker, builds the
+    strain with ``distributed=True`` on the handle of the shared state, runs it and returns
+    the best solution it found.
+
+    :param seed: The seed of the worker's generators, drawn in the driver.
+    :type seed: int
+    :param global_state: The handle of the ``RemotePandemicState`` actor.
+    :type global_state: PandemicStateHandle
+    :param domain: The problem domain.
+    :type domain: Domain
+    :param fitness_function: Function to evaluate solutions.
+    :type fitness_function: Callable[[Solution], float]
+    :param strain_properties: The parameters of the strain.
+    :type strain_properties: StrainProperties
+    :param update_isolated: Passed on to the strain.
+    :type update_isolated: bool
+    :param log_dir: Directory the TensorBoard logs are written to; None writes nothing.
+    :type log_dir: str or None
+    :param strain_class: The class the strain is built from.
+    :type strain_class: type[CVOA]
+    :return: The best solution the strain found.
+    :rtype: Solution
+    """
     # The strain runs in its own process: seeded here, from a seed drawn in the
     # driver, so the launcher's seed reaches it (A-06).
     set_seed(seed)

@@ -555,7 +555,7 @@ class TriGen:
     def _write(self, record: Dict[str, Any]) -> None:
         self.history.append(record)
         if self.history_file is not None:
-            with open(self.history_file, "a") as handle:
+            with open(self.history_file, "a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record) + "\n")
 
     def _threshold_in_noise(self) -> float:

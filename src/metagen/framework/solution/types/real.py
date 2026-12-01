@@ -26,12 +26,13 @@ from metagen.framework.rng import get_rng
 
 
 class Real(BaseType):
+    """A real variable of a solution, within the range of its definition and on the grid of its step, if any."""
 
     def __init__(self, definition: RealDefinition, connector=None) -> None:
         """
         The Real class inherits from the BaseType class and represents a Real variable.
 
-        :param definition: An instance of `RealDefinition` class representing the definition of the categorical variable.
+        :param definition: An instance of `RealDefinition` class representing the definition of the real variable.
         :type definition: `RealDefinition`
         """
         super(Real, self).__init__(definition, connector)

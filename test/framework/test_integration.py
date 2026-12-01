@@ -12,7 +12,8 @@ import pytest
 
 from metagen.framework import Domain, RelativeAlteration, Solution
 from metagen.framework.rng import set_seed
-from metagen.metaheuristics import GA, SSGA, TPE, KernelTPE, GAConnector, HillClimbing, Memetic, RandomSearch, SA, TabuSearch
+from metagen.metaheuristics import (GA, SSGA, TPE, GaussianProcessSearch, KernelTPE, GAConnector, HillClimbing, Memetic,
+                                    RandomSearch, SA, TabuSearch)
 from metagen.metaheuristics.tools import solution_class
 
 from conftest import build_full_domain, full_domain_fitness
@@ -119,10 +120,13 @@ def _algorithms(domain: Domain, ga_domain: Domain, seed: int):
         "SSGA": SSGA(ga_domain, full_domain_fitness, population_size=4, max_iterations=3, seed=seed),
         "Memetic": Memetic(ga_domain, full_domain_fitness, population_size=4, max_iterations=3,
                            neighbor_population_size=2, seed=seed),
+        "GaussianProcessSearch": GaussianProcessSearch(domain, full_domain_fitness, population_size=4, max_iterations=3,
+                                                       seed=seed),
     }
 
 
-@pytest.mark.parametrize("name", ["RandomSearch", "SA", "HillClimbing", "TabuSearch", "TPE", "KernelTPE", "GA", "SSGA", "Memetic"])
+@pytest.mark.parametrize("name", ["RandomSearch", "SA", "HillClimbing", "TabuSearch", "TPE", "KernelTPE", "GA", "SSGA", "Memetic",
+                                  "GaussianProcessSearch"])
 def test_every_algorithm_searches_the_full_domain(name):
     domain, ga_domain = build_full_domain(), build_full_domain(connector=GAConnector())
     for seed in (0, 1, 2):

@@ -17,12 +17,12 @@
 
 
 from sklearn.datasets import make_regression
-from sklearn.preprocessing import normalize, StandardScaler
+from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import train_test_split
 import numpy as np
 import tensorflow as tf
 
-from metagen.framework import Domain, Solution, BaseConnector
+from metagen.framework import Domain, BaseConnector
 
 
 def get_static_nn_domain(connector = BaseConnector()) -> Domain:
