@@ -12,6 +12,13 @@
   structures, conditional variables, subsets and logarithmic scales. Its linear algebra runs
   on one thread, through `threadpoolctl`, a new dependency of the package.
 
+### Changes
+
+- **`KernelTPE` scores an integer or a number with a step by the probability of its cell**
+  of the grid, half a step to each side, as Hyperopt scores a quantized variable, instead of
+  by the density at the value. Runs with a seed give other results on domains with integers or
+  steps; on domains of reals without a step they are the same.
+
 ## 1.8.0
 
 MetaGen 1.8.0 makes assigning a value to a solution independent of the random sequence of a

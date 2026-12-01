@@ -4711,3 +4711,23 @@ def test_a14_gp_distribuido_global_propone_desde_todo_el_historial(ray_runtime, 
     assert [tamano for tamano, _ in propuestas] == [6, 8, 10]
     assert all(len(lote) == 2 and len(set(lote)) == 2 for _, lote in propuestas)
     assert busqueda.evaluations == 6 + 3 * 2
+
+
+# --------------------------------------------------------------------------------
+# A-13: KernelTPE puntuaba un entero o un real con paso con la densidad en el punto, no con
+# la masa de su celda (AUD-016 de la auditoria cientifica del 30 de noviembre de 2026).
+# --------------------------------------------------------------------------------
+
+def test_a13_un_entero_mas_frecuente_entre_los_mejores_puntua_a_favor():
+    """A-13: la anchura minima de los nucleos depende de cuantas observaciones tiene cada lado, asi
+    que en un entero de rango corto con valores repetidos los nucleos de los peores eran mucho mas
+    estrechos que el paso. Con un 60 % de los mejores en el 2 frente a un 40 % de los peores, el 2
+    puntuaba en contra (log l/g = -0,95 con la densidad en el punto); con la masa de su celda, a
+    favor."""
+    from metagen.metaheuristics.tpe.kernel_tpe import _NumericModel
+
+    mejores = [2] * 6 + [0] * 4
+    peores = [2] * 16 + [0] * 24
+    l = _NumericModel(0.0, 4.0, None, True, mejores, 1.0)
+    g = _NumericModel(0.0, 4.0, None, True, peores, 1.0)
+    assert l.log_density(2) - g.log_density(2) > 0.0
