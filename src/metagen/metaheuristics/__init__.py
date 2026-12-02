@@ -16,7 +16,7 @@
 """
 from metagen.metaheuristics import _renamed_modules
 from metagen.metaheuristics.base import Metaheuristic
-from metagen.metaheuristics.cvoa import CVOA, ProbabilisticCVOA, StrainProperties, cvoa_launcher
+from metagen.metaheuristics.cvoa import CVOA, ProbabilisticCVOA, StrainProperties, cvoa_launcher, tuning_strains
 from metagen.metaheuristics.gamma_schedules import GammaConfig
 from metagen.metaheuristics.genetic import GA, SSGA, GAConnector, GASolution, GAStructure
 from metagen.metaheuristics.genetic.genetic_tools import GAInteger, GAReal
@@ -47,7 +47,7 @@ _renamed_modules.install()
 # may move between releases. The documentation imports from nowhere else.
 __all__ = ["RandomSearch", "GA", "SSGA", "SA", "HillClimbing", "TabuSearch", "TPE", "KernelTPE", "GaussianProcessSearch",
            "Memetic",
-           "CVOA", "ProbabilisticCVOA", "StrainProperties", "cvoa_launcher",
+           "CVOA", "ProbabilisticCVOA", "StrainProperties", "cvoa_launcher", "tuning_strains",
            "TriGen", "TriGenGA", "TriGenResult", "TriclusterFitness", "trigen_report", "prism_parts",
            "Racing", "GammaConfig", "Metaheuristic", "GAConnector", "GASolution", "GAStructure", "GAInteger", "GAReal",
            "random_exploration", "local_search", "local_search_with_tabu", "solution_class"]

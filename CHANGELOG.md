@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **`tuning_strains`** gives the strains of a CVOA pandemic set up to tune the hyperparameters
+  of a model, two by default: each carrier infects few individuals and the pandemic lasts until
+  the budget of its launcher is spent. The defaults of `StrainProperties` are the same.
+- **A strain of CVOA with no limit of iterations**: `StrainProperties(pandemic_duration=None)`
+  runs until the budget of the pandemic is spent, or until it goes a thousand iterations in a
+  row without a new infection. Its launcher needs `max_evaluations` or `timeout`.
+
 ## 1.9.0
 
 MetaGen 1.9.0 adds `GaussianProcessSearch`, Bayesian optimization with a Gaussian process, for

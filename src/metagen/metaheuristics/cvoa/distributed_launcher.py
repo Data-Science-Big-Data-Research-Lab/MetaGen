@@ -32,7 +32,8 @@ from metagen.framework import Domain, Solution
 from metagen.framework.rng import set_seed, spawn_seed
 from metagen.logging.metagen_logger import metagen_logger
 from metagen.metaheuristics._parameters import require_integer, require_number
-from metagen.metaheuristics.cvoa.common_tools import BudgetedFitness, StrainProperties, pandemic_report
+from metagen.metaheuristics.cvoa.common_tools import (BudgetedFitness, StrainProperties, pandemic_report,
+                                                     require_an_end)
 from metagen.metaheuristics.cvoa.cvoa import CVOA
 from metagen.metaheuristics.cvoa.ray_tools import PandemicStateHandle, RemotePandemicState, RemotePandemicStateProxy
 from metagen.metaheuristics.tools import solution_class
@@ -111,7 +112,7 @@ def distributed_cvoa_launcher(strains: List[StrainProperties], domain: Domain, f
     :return: The best solution found across every strain.
     :rtype: Solution
     :raises ValueError: If ``max_evaluations`` is not a positive integer or ``timeout`` a
-        positive number.
+        positive number, or if neither is given and a strain has no ``pandemic_duration``.
 
     Once the budget is spent, nothing more is evaluated: the iteration in course ends
     without calling the fitness function, and every strain stops after it.
@@ -122,6 +123,7 @@ def distributed_cvoa_launcher(strains: List[StrainProperties], domain: Domain, f
     """
     require_integer("max_evaluations", max_evaluations, 1, optional=True)
     require_number("timeout", timeout, above=0, optional=True)
+    require_an_end(strains, max_evaluations, timeout)
     if seed is not None:
         set_seed(seed)
 
