@@ -14,454 +14,488 @@
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
+# The encoding of a domain for :class:`GaussianProcessSearch`.
+#
+# A solution becomes two vectors: a **numeric** one in the unit cube, one coordinate per real, integer or number with a
+# step (and per length of a dynamic structure), and a **categorical** one of category indices, one per categorical
+# variable and one binary coordinate per element of a subset:
+#
+# - integers and numbers with a step are relaxed to the cube, split in as many equal cells as the grid has points, and
+#   every point is brought to the center of its cell (Garrido-Merchán and Hernández-Lobato, 2020);
+# - a logarithmic definition is encoded on the logarithm of its value;
+# - a variable whose condition does not hold, and a position past the length of a dynamic structure, take a fixed value
+#   (Lévesque et al., 2017): the center of the cube on a numeric coordinate, a category of its own, "absent", on a
+#   categorical one;
+# - a permutation is not encoded: the decoded solution takes the one of a template solution, moved by one swap.
+from __future__ import annotations
+
 import math
-import warnings
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple, Union, cast
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
-from scipy.stats import qmc
 
 from metagen.framework import Domain, Solution
-from metagen.framework.domain.core import (Base, BaseDefinition, CategoricalDefinition, DynamicStructureDefinition,
-                                           IntegerDefinition, PermutationDefinition, RealDefinition,
-                                           StaticStructureDefinition, SubsetDefinition)
-from metagen.framework.solution.types import Structure
+from metagen.framework.domain import (BaseDefinition, CategoricalDefinition, DynamicStructureDefinition,
+                                      IntegerDefinition, PermutationDefinition, RealDefinition,
+                                      StaticStructureDefinition, SubsetDefinition)
+from metagen.framework.solution.base_solution import builtin_value
+from metagen.metaheuristics.tools import solution_class
 
-# How a domain becomes the unit cube a Gaussian process works on, and back. The normalization of
-# numbers (half a step of margin on each side of a grid, logarithm on a logarithmic scale), the
-# index of a category on a dimension of its own and the sampling of the cube with a scrambled
-# Sobol sequence follow optuna/_gp/search_space.py of Optuna 5.1.0 (MIT License, Copyright (c)
-# 2018 Preferred Networks, Inc.; its license is in __init__.py). What Optuna has no
-# counterpart for is MetaGen's own: groups,
-# structures, the length of a dynamic structure, conditional variables and subsets.
+#: The value of a numeric coordinate whose variable is inactive.
+NEUTRAL = 0.5
 
 
-class _Length:
-    """The key that marks, at the end of a path, the length of the dynamic structure the path reaches."""
+# ---------------------------------------------------------------- requirements
 
-    def __repr__(self) -> str:
-        return "<length>"
-
-    # Every instance is the same key, so that a path still finds its slot once the layout has
-    # been copied or pickled, as Ray and a checkpoint do.
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, _Length)
-
-    def __hash__(self) -> int:
-        return hash("<length>")
+@dataclass(frozen=True)
+class _Requirement:
+    """A condition a coordinate needs to be active: a categorical or integer controller taking one of some values,
+    or the length of a structure exceeding a position."""
+    kind: str                      # "cat", "int" or "length"
+    slot: int                      # the coordinate of the controller, in its block
+    allowed: Tuple[Any, ...] = ()  # category indices ("cat") or integer values ("int")
+    position: int = 0              # for "length": active when the length is greater than it
+    leaf: Any = None               # the numeric leaf of an "int" or "length" controller, to decode it
 
 
-LENGTH = _Length()
+# ---------------------------------------------------------------- leaves
 
-Path = Tuple[Union[str, int, _Length], ...]
+class _NumericLeaf:
+    """One numeric coordinate: a real, an integer, a number with a step or the length of a structure."""
 
-#: What a dimension holds when its variable is not part of the solution: a conditional variable
-#: whose condition does not hold, or a position past the length of a dynamic structure. Two
-#: solutions that both leave it out are at no distance on it. A category that is there always
-#: differs from the neutral one; a number in the middle of its range is at no distance from it,
-#: and the dimension that decides whether the variable is there tells the two apart.
-NEUTRAL_NUMERIC = 0.5
-NEUTRAL_CATEGORICAL = -1.0
-
-
-@dataclass
-class Slot:
-    """One dimension of the cube: a number, a category, an element of a subset or a length."""
-
-    path: Path
-    kind: str  # "numeric", "categorical", "element" or "length"
-    low: float = 0.0
-    high: float = 0.0
-    step: float = 0.0  # 0 for a continuous real
-    log: bool = False
-    integer: bool = False
-    categories: List[Any] = field(default_factory=list)
-    subset: Optional[Path] = None
-    element: Any = None
-    # What must hold for the dimension to be part of a solution: ("condition", slot of the
-    # variable it depends on, the values that activate it) or ("length", slot of the length,
-    # position), outer ones first.
-    requires: List[Tuple[str, int, Any]] = field(default_factory=list)
-
-    @property
-    def categorical(self) -> bool:
-        """Whether the slot is a category or an element of a subset."""
-        return self.kind in ("categorical", "element")
-
-    @property
-    def continuous(self) -> bool:
-        """Whether the slot is a number without a step, a real searched on a continuous line."""
-        return self.kind == "numeric" and self.step == 0.0
-
-    @property
-    def neutral(self) -> float:
-        """The coordinate the slot takes when a solution leaves it out."""
-        return NEUTRAL_CATEGORICAL if self.categorical else NEUTRAL_NUMERIC
-
-    def _scaled_bounds(self) -> Tuple[float, float]:
-        low, high = self.low - 0.5 * self.step, self.high + 0.5 * self.step
-        if self.log:
-            low, high = math.log(low), math.log(high)
-        return low, high
-
-    def normalize(self, values: np.ndarray) -> np.ndarray:
-        """Numbers of this numeric slot to the unit interval."""
-        low, high = self._scaled_bounds()
-        values = np.log(values) if self.log else np.asarray(values, dtype=float)
-        if high == low:
-            return np.full_like(values, 0.5, dtype=float)
-        return (values - low) / (high - low)
-
-    def unnormalize(self, values: np.ndarray) -> np.ndarray:
-        """Points of the unit interval to numbers of this numeric slot, on its grid and inside its bounds."""
-        low, high = self._scaled_bounds()
-        numbers = np.asarray(values, dtype=float) * (high - low) + low
-        if self.log:
-            numbers = np.exp(numbers)
-        if self.step:
-            numbers = (numbers - self.low + 0.5 * self.step) // self.step * self.step + self.low
-        return np.clip(numbers, self.low, self.high)
-
-    # A discrete dimension is searched through its grid without building it: an integer in
-    # [0, 2**31 - 1] has two thousand million values, and the grid built whole for every
-    # dimension at every start of the local search took the memory and never finished.
-
-    @property
-    def size(self) -> int:
-        """How many values a discrete dimension can take."""
-        if self.kind == "categorical":
-            return len(self.categories)
-        if self.kind == "element":
-            return 2
-        return int(round((self.high - self.low) / self.step)) + 1
-
-    def at(self, indices: np.ndarray) -> np.ndarray:
-        """The normalized coordinates of the values of a discrete dimension at these positions of its grid."""
-        indices = np.asarray(indices, dtype=float)
-        if self.kind in ("categorical", "element"):
-            return indices
-        return self.normalize(self.low + indices * self.step)
-
-    def nearest(self, coordinate: float) -> int:
-        """The position in the grid of a discrete dimension of the value nearest to a coordinate."""
-        if self.kind in ("categorical", "element"):
-            return int(min(max(round(coordinate), 0), self.size - 1))
-        guess = int(round((float(self.unnormalize(np.array([coordinate]))[0]) - self.low) / self.step))
-        candidates = [i for i in (guess - 1, guess, guess + 1) if 0 <= i < self.size]
-        return min(candidates, key=lambda i: abs(float(self.at(np.array([i]))[0]) - coordinate))
-
-    def choices(self) -> np.ndarray:
-        """The values a discrete dimension can take, normalized, in increasing order: only for a small grid."""
-        return self.at(np.arange(self.size))
-
-    def value(self, coordinate: float) -> Any:
-        """What a coordinate of this slot is as a value of the domain."""
-        if self.kind == "categorical":
-            return self.categories[int(coordinate)]
-        if self.kind == "element":
-            return coordinate >= 0.5
-        number = float(self.unnormalize(np.array([coordinate]))[0])
-        return int(round(number)) if self.integer or self.kind == "length" else number
-
-    def coordinate(self, value: Any) -> float:
-        """What a value of the domain is as a coordinate of this slot."""
-        if self.kind == "categorical":
-            return float(self.categories.index(value))
-        if self.kind == "element":
-            return 1.0 if value else 0.0
-        return float(self.normalize(np.array([float(value)]))[0])
-
-
-@dataclass
-class SubsetSlots:
-    """
-    The dimensions of a subset in a layout: the slots of its elements, one per element, in the order of the
-    elements, the sizes its definition allows, and what must hold for it to be part of a solution.
-    """
-
-    path: Path
-    slots: List[int]
-    elements: List[Any]
-    min_size: int
-    max_size: int
-    requires: List[Tuple[str, int, Any]]
-
-
-class Layout:
-    """
-    The dimensions of a domain, in a fixed order: every number and category of the domain,
-    groups and structures included, the length of each dynamic structure and every position
-    it may hold, and one dimension per element of a subset, which is in or out. Permutations
-    have none: an ordering is not a point of a cube.
-
-    :param domain: The domain to lay out.
-    :type domain: Domain
-    """
-
-    def __init__(self, domain: Domain) -> None:
-        self.slots: List[Slot] = []
-        self.subsets: List[SubsetSlots] = []
-        self.permutations: List[Tuple[Path, List[Tuple[str, int, Any]]]] = []
-        self._index: Dict[Path, int] = {}
-        core = domain.get_core()
-        conditions: List[Tuple[str, str, List[Any]]] = []
-        for name in core.variable_list():
-            condition = core.get_condition(name)
-            if condition is not None:
-                conditions.append((name, condition[0], list(condition[1])))
-        # The variables a condition depends on are laid out first, so that a slot is always
-        # resolved after the ones it requires.
-        names = list(core.variable_list())
-        controllers = [controller for _, controller, _ in conditions]
-        ordered = [name for name in names if name in controllers] + [name for name in names if name not in controllers]
-        by_name = {name: (controller, values) for name, controller, values in conditions}
-        for name in ordered:
-            requires: List[Tuple[str, int, Any]] = []
-            if name in by_name:
-                controller, values = by_name[name]
-                requires = [("condition", self._index[(controller,)], values)]
-            self._walk(core.get(name), (name,), requires)
-        self.dimension = len(self.slots)
-        self.is_categorical = np.array([slot.categorical for slot in self.slots], dtype=bool)
-        self.continuous = np.flatnonzero([slot.continuous for slot in self.slots]).astype(int)
-        self.discrete = np.flatnonzero([not slot.continuous for slot in self.slots]).astype(int)
-        self.neutral = np.array([slot.neutral for slot in self.slots], dtype=float)
-        self._requirements()
-
-    def _requirements(self) -> None:
-        """
-        The distinct requirements of the layout and which dimensions need each, worked out once.
-
-        A dimension lists the whole chain of what it needs, outer ones first: a position of a
-        dynamic structure inside another lists the length of the outer one too. So a dimension
-        is active when every requirement it lists holds, and a requirement on a length does not
-        have to look at whether the length itself is active.
-        """
-        conditions: List[Tuple[int, Tuple[Any, ...]]] = []
-        lengths: List[Tuple[int, int]] = []
-        needs: List[Tuple[int, int]] = []  # (requirement, dimension), with lengths numbered after conditions
-        for index, slot in enumerate(self.slots):
-            for kind, source, value in slot.requires:
-                if kind == "condition":
-                    key = (source, tuple(value))
-                    if key not in conditions:
-                        conditions.append(key)
-                    needs.append((conditions.index(key), index))
-                else:
-                    if (source, value) not in lengths:
-                        lengths.append((source, value))
-                    needs.append((-1 - lengths.index((source, value)), index))
-        self._conditions = conditions
-        self._length_sources = np.array([source for source, _ in lengths], dtype=int)
-        self._length_positions = np.array([position for _, position in lengths], dtype=int)
-        self._sources = sorted({source for source, _ in conditions} | {source for source, _ in lengths})
-        #: The dimensions whose value decides which dimensions are active; moving any other one
-        #: leaves the active dimensions of a point as they are.
-        self.requirement_sources = frozenset(self._sources)
-        # Where each length requirement reads its length among the decoded sources.
-        self._length_columns = np.array([self._sources.index(source) for source, _ in lengths], dtype=int)
-        # requirement x dimension, 1 where the dimension needs the requirement.
-        self._needs = np.zeros((len(conditions) + len(lengths), self.dimension), dtype=np.int64)
-        for requirement, index in needs:
-            self._needs[requirement if requirement >= 0 else len(conditions) - 1 - requirement, index] = 1
-        self._has_requirements = bool(needs)
-
-    def _add(self, slot: Slot) -> int:
-        self.slots.append(slot)
-        self._index[slot.path] = len(self.slots) - 1
-        return len(self.slots) - 1
-
-    def _walk(self, definition: Base, path: Path, requires: List[Tuple[str, int, Any]]) -> None:
-        if isinstance(definition, (IntegerDefinition, RealDefinition)):
-            _, low, high, step = definition.get_attributes()
-            integer = isinstance(definition, IntegerDefinition)
-            step = float(step) if step else (1.0 if integer else 0.0)
-            self._add(Slot(path, "numeric", float(low), _last_on_grid(float(low), float(high), step), step,
-                           bool(definition.log), integer, requires=list(requires)))
-        elif isinstance(definition, CategoricalDefinition):
-            _, categories = definition.get_attributes()
-            self._add(Slot(path, "categorical", categories=list(categories), requires=list(requires)))
-        elif isinstance(definition, SubsetDefinition):
-            _, elements, min_size, max_size = definition.get_attributes()
-            slots = [self._add(Slot(path + (index,), "element", subset=path, element=element, requires=list(requires)))
-                     for index, element in enumerate(elements)]
-            self.subsets.append(SubsetSlots(path, slots, list(elements), int(min_size), int(max_size), list(requires)))
-        elif isinstance(definition, PermutationDefinition):
-            self.permutations.append((path, list(requires)))
-        elif isinstance(definition, DynamicStructureDefinition):
-            _, min_length, max_length, step, _ = definition.get_attributes()
-            length = self._add(Slot(path + (LENGTH,), "length", float(min_length),
-                                    _last_on_grid(float(min_length), float(max_length), float(step or 1)),
-                                    float(step or 1), integer=True, requires=list(requires)))
-            for position in range(int(max_length)):
-                base = definition.get_base(position) if definition.is_positional() else definition.get_base()
-                self._walk(base, path + (position,), requires + [("length", length, position)])
-        elif isinstance(definition, StaticStructureDefinition):
-            for position in range(definition.get_capacity()):
-                base = definition.get_base(position) if definition.is_positional() else definition.get_base()
-                self._walk(base, path + (position,), requires)
-        elif isinstance(definition, BaseDefinition):
-            for name in definition.variable_list():
-                self._walk(definition.get(name), path + (name,), requires)
+    def __init__(self, low: float, high: float, step: Optional[float], integer: bool, log: bool) -> None:
+        self.low = float(low)
+        self.high = float(high)
+        self.integer = integer
+        self.log = log
+        self.step: Optional[float] = None
+        self.points = 0  # the number of grid intervals, 0 for a continuous variable
+        if integer and step is None and not log:
+            step = 1
+        if step is not None:
+            self.step = float(step)
+            self.points = int(math.floor((self.high - self.low) / self.step + 1e-9))
+            self.top = self.low + self.points * self.step  # the last point of the grid
         else:
-            raise ValueError(f"The Gaussian process cannot lay out the variable {path} of type "
-                             f"{type(definition).__name__}.")
+            self.top = self.high
+        self.slot = -1
+        self.requires: List[_Requirement] = []
 
-    # -- From solutions to points and back ------------------------------------------------------
+    @property
+    def discrete(self) -> bool:
+        return self.integer or self.step is not None
 
-    def encode(self, solution: Solution) -> np.ndarray:
-        """The point of a solution; what it leaves out holds the neutral value."""
-        point = self.neutral.copy()
-        for index, slot in enumerate(self.slots):
-            if not solution.is_active(cast(str, slot.path[0])):
-                continue
-            if slot.kind == "element":
-                subset = _resolve(solution, cast(Path, slot.subset))
-                if subset is not None:
-                    point[index] = 1.0 if slot.element in subset.get() else 0.0
-                continue
-            if slot.kind == "length":
-                structure = _resolve(solution, slot.path[:-1])
-                if structure is not None:
-                    point[index] = slot.coordinate(len(structure))
-                continue
-            leaf = _resolve(solution, slot.path)
-            if leaf is not None:
-                point[index] = slot.coordinate(leaf.get())
-        return point
+    def _cell(self, k: Any) -> Any:
+        """The coordinate of the ``k``-th point of a linear grid: the center of the ``k``-th of ``points + 1`` equal
+        cells of the cube, so that every point of the grid takes the same share of it."""
+        return (k + 0.5) / (self.points + 1)
 
-    def decode(self, point: np.ndarray, solution: Solution) -> Solution:
-        """
-        Set a solution to a point, in place: the lengths of its dynamic structures first, then
-        every number, category and subset the point holds. A variable the point leaves out keeps
-        the value the solution had. The point should be canonical (see :py:meth:`canonical`).
-        """
-        active = self.active(point[None, :])[0]
-        for index, slot in enumerate(self.slots):
-            if not active[index] or slot.kind == "element":
+    def encode(self, value: Any) -> float:
+        if value is None:
+            return NEUTRAL
+        v = float(value)
+        if self.log:
+            span = math.log(self.high) - math.log(self.low)
+            return 0.0 if span == 0 else (math.log(v) - math.log(self.low)) / span
+        if self.step is not None:
+            return float(self._cell(round((v - self.low) / self.step)))
+        span = self.top - self.low
+        return NEUTRAL if span == 0 else (v - self.low) / span
+
+    def decode_array(self, u: np.ndarray) -> np.ndarray:
+        """The values of coordinates ``u`` (any shape), on the grid when the variable is discrete."""
+        u = np.clip(u, 0.0, 1.0)
+        if self.log:
+            values = np.exp(math.log(self.low) + u * (math.log(self.high) - math.log(self.low)))
+            if self.integer:
+                values = np.clip(np.round(values), self.low, self.high)
+            return values
+        if self.step is not None:
+            # F-83: the nearest point of the grid, with its ends at 0 and 1, gave each end half a cell.
+            k = np.minimum(np.floor(u * (self.points + 1)), self.points)
+            return self.low + k * self.step
+        return self.low + u * (self.high - self.low)
+
+    def snap_array(self, u: np.ndarray) -> np.ndarray:
+        """Coordinates ``u`` moved to the point of the grid they fall on (unchanged for a continuous variable)."""
+        if not self.discrete:
+            return np.clip(u, 0.0, 1.0)
+        values = self.decode_array(u)
+        if self.log:
+            span = math.log(self.high) - math.log(self.low)
+            return np.zeros_like(u) if span == 0 else (np.log(values) - math.log(self.low)) / span
+        assert self.step is not None
+        return np.asarray(self._cell(np.round((values - self.low) / self.step)), dtype=float)
+
+    def decode(self, u: float) -> Any:
+        value = float(self.decode_array(np.array([u]))[0])
+        if self.integer:
+            return int(round(value))
+        if self.step is not None:
+            # On the grid up to the rounding of the product; the definition checks the same tolerance.
+            k = round((value - self.low) / self.step)
+            return self.low + k * self.step
+        return min(max(value, self.low), self.high)
+
+    def slots(self) -> List[Any]:
+        return [self]
+
+
+class _CategoricalLeaf:
+    """One categorical coordinate; its code is the index of the category, and ``len(categories)`` is "absent"."""
+
+    def __init__(self, categories: Sequence[Any]) -> None:
+        self.categories = list(categories)
+        self.absent = len(self.categories)
+        self.slot = -1
+        self.requires: List[_Requirement] = []
+
+    def encode(self, value: Any) -> int:
+        if value is None:
+            return self.absent
+        for index, category in enumerate(self.categories):
+            if category == value and type(category) is type(value):
+                return index
+        for index, category in enumerate(self.categories):
+            if category == value:
+                return index
+        raise ValueError(f"{value!r} is not one of the categories {self.categories}")
+
+    def decode(self, code: int) -> Any:
+        return self.categories[code] if 0 <= code < self.absent else self.categories[0]
+
+    def slots(self) -> List[Any]:
+        return [self]
+
+
+class _SubsetNode:
+    """A subset: one binary categorical coordinate per element (0 left out, 1 chosen)."""
+
+    def __init__(self, definition: SubsetDefinition) -> None:
+        _, elements, self.min_size, self.max_size = definition.get_attributes()
+        self.definition = definition
+        self.elements = list(elements)
+        self.bits = [_CategoricalLeaf([0, 1]) for _ in self.elements]
+
+    def encode(self, value: Any) -> List[int]:
+        if value is None:
+            return [bit.absent for bit in self.bits]
+        chosen = {self.definition.position(member) for member in value}
+        return [1 if i in chosen else 0 for i in range(len(self.elements))]
+
+    def decode(self, codes: Sequence[int]) -> List[Any]:
+        return [element for element, code in zip(self.elements, codes) if code == 1]
+
+    def slots(self) -> List[Any]:
+        return list(self.bits)
+
+
+class _PermutationNode:
+    """A permutation, outside the model: no coordinate."""
+
+    def __init__(self, definition: PermutationDefinition) -> None:
+        self.elements = list(definition.get_attributes()[1])
+
+    def slots(self) -> List[Any]:
+        return []
+
+
+class _GroupNode:
+    """A group of variables (the domain itself, or a group inside it), with the conditions among them."""
+
+    def __init__(self, children: Dict[str, Any]) -> None:
+        self.children = children
+
+    def slots(self) -> List[Any]:
+        return [slot for child in self.children.values() for slot in child.slots()]
+
+
+class _StructureNode:
+    """A structure: the length of a dynamic one, and one node per position it can hold."""
+
+    def __init__(self, length: Optional[_NumericLeaf], fixed: int, positions: List[Any]) -> None:
+        self.length = length
+        self.fixed = fixed
+        self.positions = positions
+
+    def slots(self) -> List[Any]:
+        own = [self.length] if self.length is not None else []
+        return own + [slot for position in self.positions for slot in position.slots()]
+
+
+# ---------------------------------------------------------------- the layout
+
+@dataclass
+class CategoricalMove:
+    """A unit of the local search on the categorical block: one categorical variable, or one subset."""
+    kind: str                    # "cat" or "subset"
+    slots: List[int]
+    categories: int = 0          # for "cat": the number of real categories
+    min_size: int = 0            # for "subset"
+    max_size: int = 0
+
+
+@dataclass
+class Layout:
+    """How the solutions of a domain map to the two blocks, built once per domain."""
+    domain: Domain
+    root: _GroupNode
+    numeric: List[_NumericLeaf] = field(default_factory=list)
+    categorical: List[_CategoricalLeaf] = field(default_factory=list)
+    moves: List[CategoricalMove] = field(default_factory=list)
+    has_permutations: bool = False
+
+    @property
+    def d_x(self) -> int:
+        return len(self.numeric)
+
+    @property
+    def d_h(self) -> int:
+        return len(self.categorical)
+
+    @property
+    def cardinalities(self) -> np.ndarray:
+        """The number of codes of every categorical coordinate, "absent" included."""
+        return np.array([leaf.absent + 1 for leaf in self.categorical], dtype=int)
+
+    # ---------------------------------------------------------- activity
+
+    def active(self, xn: np.ndarray, xc: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Which coordinates of points ``(xn, xc)`` (m, d_x) and (m, d_h) are active: boolean arrays of the same
+        shapes. Every requirement is evaluated once for all the points."""
+        m = xn.shape[0] if self.d_x else xc.shape[0]
+        cache: Dict[_Requirement, np.ndarray] = {}
+
+        def holds(requirement: _Requirement) -> np.ndarray:
+            found = cache.get(requirement)
+            if found is None:
+                if requirement.kind == "cat":
+                    found = np.isin(xc[:, requirement.slot], requirement.allowed)
+                elif requirement.kind == "int":
+                    found = np.isin(np.round(requirement.leaf.decode_array(xn[:, requirement.slot])).astype(np.int64),
+                                    requirement.allowed)
+                else:
+                    found = requirement.leaf.decode_array(xn[:, requirement.slot]) > requirement.position + 0.5
+                cache[requirement] = found
+            return found
+
+        def mask(leaves: Sequence[Any]) -> np.ndarray:
+            result = np.ones((m, len(leaves)), dtype=bool)
+            for j, leaf in enumerate(leaves):
+                for requirement in leaf.requires:
+                    result[:, j] &= holds(requirement)
+            return result
+
+        return mask(self.numeric), mask(self.categorical)
+
+    # ---------------------------------------------------------- canonical points
+
+    def canonical(self, xn: np.ndarray, xc: np.ndarray, rng: Optional[np.random.Generator] = None) \
+            -> Tuple[np.ndarray, np.ndarray]:
+        """Points made valid and comparable: numeric coordinates on their grid, inactive ones at their fixed value,
+        an active categorical coordinate left "absent" drawn among its categories (with ``rng``; the first one
+        without it), and every subset within its sizes. Returns new arrays."""
+        xn = np.array(xn, dtype=float, copy=True)
+        xc = np.array(xc, dtype=np.int64, copy=True)
+        for _ in range(4):  # activating a position may activate a controller, which may activate a variable
+            for leaf in self.numeric:
+                xn[:, leaf.slot] = leaf.snap_array(xn[:, leaf.slot])
+            active_n, active_h = self.active(xn, xc)
+            xn[~active_n] = NEUTRAL
+            changed = False
+            for j, category in enumerate(self.categorical):
+                rows = np.nonzero(active_h[:, j] & (xc[:, j] == category.absent))[0]
+                if rows.size:
+                    changed = True
+                    xc[rows, j] = (rng.integers(0, category.absent, size=rows.size) if rng is not None else 0)
+                gone = ~active_h[:, j]
+                xc[gone, j] = category.absent
+            if not changed:
+                break
+        self._repair_subsets(xc, rng)
+        return xn, xc
+
+    def _repair_subsets(self, xc: np.ndarray, rng: Optional[np.random.Generator]) -> None:
+        for move in self.moves:
+            if move.kind != "subset":
                 continue
-            if slot.kind == "length":
-                structure = _resolve(solution, slot.path[:-1])
-                length = slot.value(point[index])
-                if structure is not None and length != len(structure):
-                    structure.set(structure._new_elements(length))
-                continue
-            leaf = _resolve(solution, slot.path)
-            if leaf is not None:
-                leaf.set(slot.value(point[index]))
-        for subset in self.subsets:
-            if not active[subset.slots[0]]:
-                continue
-            leaf = _resolve(solution, subset.path)
-            if leaf is not None:
-                leaf.set([element for element, slot in zip(subset.elements, subset.slots) if point[slot] >= 0.5])
+            bits = xc[:, move.slots]
+            for row in range(bits.shape[0]):
+                values = bits[row]
+                if values[0] == self.categorical[move.slots[0]].absent:
+                    continue  # the subset is inactive
+                size = int((values == 1).sum())
+                if size < move.min_size:
+                    off = np.nonzero(values == 0)[0]
+                    pick = rng.choice(off, move.min_size - size, replace=False) if rng is not None else off[:move.min_size - size]
+                    values[pick] = 1
+                elif size > move.max_size:
+                    on = np.nonzero(values == 1)[0]
+                    pick = rng.choice(on, size - move.max_size, replace=False) if rng is not None else on[:size - move.max_size]
+                    values[pick] = 0
+                xc[row, move.slots] = values
+
+    @staticmethod
+    def key(xn_row: np.ndarray, xc_row: np.ndarray) -> bytes:
+        """A key that is equal for two canonical points that are the same solution of the model."""
+        return np.round(xn_row, 9).tobytes() + np.asarray(xc_row, dtype=np.int64).tobytes()
+
+    # ---------------------------------------------------------- encode and decode
+
+    def encode(self, solution: Solution) -> Tuple[np.ndarray, np.ndarray]:
+        """The canonical point of a solution."""
+        xn = np.full(self.d_x, NEUTRAL)
+        xc = np.array([leaf.absent for leaf in self.categorical], dtype=np.int64)
+        values = {name: builtin_value(solution.get(name)) for name in self.root.children}
+        self._encode_node(self.root, values, xn, xc)
+        canonical_n, canonical_c = self.canonical(xn[None, :], xc[None, :])
+        return canonical_n[0], canonical_c[0]
+
+    def _encode_node(self, node: Any, value: Any, xn: np.ndarray, xc: np.ndarray) -> None:
+        if isinstance(node, _NumericLeaf):
+            xn[node.slot] = node.encode(value)
+        elif isinstance(node, _CategoricalLeaf):
+            xc[node.slot] = node.encode(value)
+        elif isinstance(node, _SubsetNode):
+            for bit, code in zip(node.bits, node.encode(value)):
+                xc[bit.slot] = code
+        elif isinstance(node, _GroupNode):
+            for name, child in node.children.items():
+                self._encode_node(child, None if value is None else value.get(name), xn, xc)
+        elif isinstance(node, _StructureNode):
+            items = [] if value is None else list(value)
+            if node.length is not None:
+                xn[node.length.slot] = node.length.encode(len(items) if value is not None else None)
+            for i, position in enumerate(node.positions):
+                self._encode_node(position, items[i] if i < len(items) else None, xn, xc)
+
+    def decode(self, xn_row: np.ndarray, xc_row: np.ndarray, template: Optional[Solution] = None,
+               rng: Optional[np.random.Generator] = None) -> Solution:
+        """The solution of a canonical point. A permutation takes the value of ``template`` moved by one swap drawn
+        with ``rng`` (the elements in their given order without a template)."""
+        reference = ({name: builtin_value(template.get(name)) for name in self.root.children}
+                     if template is not None else None)
+        values = self._decode_node(self.root, xn_row, xc_row, reference, rng)
+        solution = solution_class(self.domain)._empty(self.domain.get_core(), self.domain.get_connector())
+        for name, value in values.items():
+            solution.set(name, value)
         return solution
 
-    # -- Points ----------------------------------------------------------------------------------
-
-    def active(self, points: np.ndarray) -> np.ndarray:
-        """Which dimensions of each point are part of the solution it stands for."""
-        if not self._has_requirements:
-            return np.ones(points.shape, dtype=bool)
-        # Each dimension a requirement reads is decoded once for every point, with NumPy: decoding
-        # it point by point, once per dimension that depends on it, was nearly all the time of an
-        # iteration on a domain with long dynamic structures (53 s on the full domain of the tests).
-        # Then each distinct requirement is checked once, and a dimension is active when none of
-        # those it needs fails: walking the dimensions in Python at every call was 72 % of a run on
-        # that domain, about 80 000 calls in 6 iterations (F-86).
-        decoded = {source: self._decoded(source, points[:, source]) for source in self._sources}
-        holds = np.empty((len(points), len(self._needs)), dtype=bool)
-        for row, (source, values) in enumerate(self._conditions):
-            holds[:, row] = self._satisfies(source, decoded[source], list(values))
-        if len(self._length_sources):
-            sources = np.stack([decoded[source] for source in self._sources], axis=1)
-            holds[:, len(self._conditions):] = sources[:, self._length_columns] > self._length_positions
-        return ((~holds).astype(np.int64) @ self._needs) == 0
-
-    def _decoded(self, index: int, coordinates: np.ndarray) -> np.ndarray:
-        """The coordinates of a dimension as values: a category by its index, a number on its grid."""
-        slot = self.slots[index]
-        if slot.kind == "categorical":
-            return coordinates.astype(int)
-        if slot.kind == "element":
-            return coordinates >= 0.5
-        numbers = slot.unnormalize(coordinates)
-        return np.rint(numbers).astype(int) if slot.integer or slot.kind == "length" else numbers
-
-    def _satisfies(self, index: int, decoded: np.ndarray, values: List[Any]) -> np.ndarray:
-        """Whether the decoded values of a dimension are among the values a condition gives."""
-        slot = self.slots[index]
-        if slot.kind == "categorical":
-            allowed = [position for position, category in enumerate(slot.categories) if category in values]
-            return np.isin(decoded, allowed)
-        return np.isin(decoded, values)
-
-    def canonical(self, points: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        The points with every dimension they leave out set to its neutral value, and which
-        dimensions those are.
-        """
-        if not self._has_requirements:
-            return points, np.ones(points.shape, dtype=bool)
-        active = self.active(points)
-        return np.where(active, points, self.neutral), active
-
-    def valid(self, points: np.ndarray) -> np.ndarray:
-        """Whether every subset a point holds has a size its definition allows."""
-        valid = np.ones(len(points), dtype=bool)
-        for subset in self.subsets:
-            sizes = (points[:, subset.slots] >= 0.5).sum(axis=1)
-            used = points[:, subset.slots[0]] != NEUTRAL_CATEGORICAL
-            valid &= ~used | ((sizes >= subset.min_size) & (sizes <= subset.max_size))
-        return valid
-
-    def sample(self, n: int, rng: np.random.Generator) -> np.ndarray:
-        """
-        ``n`` canonical points drawn with a scrambled Sobol sequence: numbers on their grid,
-        categories by their index, and subsets of an allowed size, the size first.
-        """
-        if self.dimension == 0:
-            return np.empty((n, 0))
-        engine = qmc.Sobol(self.dimension, scramble=True, seed=int(rng.integers(np.iinfo(np.int32).max)))
-        with warnings.catch_warnings():
-            # A count that is not a power of two only loses the balance of the sequence.
-            warnings.simplefilter("ignore", UserWarning)
-            points = engine.random(n)
-        for index, slot in enumerate(self.slots):
-            if slot.kind == "categorical":
-                points[:, index] = np.floor(points[:, index] * len(slot.categories))
-            elif not slot.continuous and slot.kind != "element":
-                points[:, index] = slot.normalize(slot.unnormalize(points[:, index]))
-        for subset in self.subsets:
-            sizes = rng.integers(subset.min_size, subset.max_size + 1, size=n)
-            chosen = np.zeros((n, len(subset.slots)))
-            for row, size in enumerate(sizes):
-                chosen[row, rng.choice(len(subset.slots), size=int(size), replace=False)] = 1.0
-            points[:, subset.slots] = chosen
-        return self.canonical(points)[0]
+    def _decode_node(self, node: Any, xn: np.ndarray, xc: np.ndarray, reference: Any,
+                     rng: Optional[np.random.Generator]) -> Any:
+        if isinstance(node, _NumericLeaf):
+            return node.decode(xn[node.slot])
+        if isinstance(node, _CategoricalLeaf):
+            return node.decode(int(xc[node.slot]))
+        if isinstance(node, _SubsetNode):
+            codes = [int(xc[bit.slot]) for bit in node.bits]
+            if codes and codes[0] == node.bits[0].absent:
+                return node.elements[:node.min_size]  # inactive: any valid value
+            return node.decode(codes)
+        if isinstance(node, _PermutationNode):
+            order = list(reference) if isinstance(reference, list) and len(reference) == len(node.elements) \
+                else list(node.elements)
+            if rng is not None and len(order) > 1:
+                i, j = rng.choice(len(order), 2, replace=False)
+                order[i], order[j] = order[j], order[i]
+            return order
+        if isinstance(node, _GroupNode):
+            return {name: self._decode_node(child, xn, xc, reference.get(name) if isinstance(reference, dict) else None,
+                                             rng)
+                    for name, child in node.children.items()}
+        assert isinstance(node, _StructureNode)
+        length = node.fixed if node.length is None else int(node.length.decode(xn[node.length.slot]))
+        items = reference if isinstance(reference, list) else []
+        return [self._decode_node(node.positions[i], xn, xc, items[i] if i < len(items) else None, rng)
+                for i in range(length)]
 
 
-def _last_on_grid(low: float, high: float, step: float) -> float:
-    """The greatest value of a grid that starts at ``low`` and moves by ``step`` without passing ``high``."""
-    # Optuna's distributions bring the upper bound down to the grid. Without it the cube reached
-    # up to ``high``, which a step that does not divide the range leaves off the grid: an integer
-    # in [1, 6] with step 2 was proposed as 6 and the domain refused it, on every seed.
-    if not step:
-        return high
-    return low + math.floor((high - low) / step + 1e-9) * step
+# ---------------------------------------------------------------- building the layout
+
+def build_layout(domain: Domain) -> Layout:
+    """The layout of a domain."""
+    layout = Layout(domain=domain, root=_GroupNode({}))
+    layout.root = _build_group(domain.get_core(), layout, [])
+    return layout
 
 
-def _resolve(solution: Solution, path: Path) -> Any:
-    """What a path reaches in a solution: a variable, a structure, a group; None past a structure's end."""
-    current: Any = solution
-    for key in path:
-        if isinstance(current, Solution):
-            current = current.get_variables()[cast(str, key)]
-        elif isinstance(current, Structure):
-            if cast(int, key) >= len(current):
-                return None
-            current = current.get(key)
+def _register(node: Any, layout: Layout, requires: List[_Requirement]) -> None:
+    """Give the coordinates of a new node their slots and the requirements they inherit."""
+    for leaf in node.slots():
+        if leaf.slot >= 0:
+            continue
+        if isinstance(leaf, _NumericLeaf):
+            leaf.slot = len(layout.numeric)
+            layout.numeric.append(leaf)
         else:
-            return None
-    return current
+            leaf.slot = len(layout.categorical)
+            layout.categorical.append(leaf)
+        leaf.requires = list(requires)
+
+
+def _build(definition: Any, layout: Layout, requires: List[_Requirement]) -> Any:
+    if isinstance(definition, IntegerDefinition):
+        _, low, high, step = definition.get_attributes()
+        node: Any = _NumericLeaf(low, high, step, integer=True, log=definition.log)
+    elif isinstance(definition, RealDefinition):
+        _, real_low, real_high, real_step = definition.get_attributes()
+        node = _NumericLeaf(real_low, real_high, real_step, integer=False, log=definition.log)
+    elif isinstance(definition, CategoricalDefinition):
+        node = _CategoricalLeaf(definition.get_attributes()[1])
+    elif isinstance(definition, SubsetDefinition):
+        node = _SubsetNode(definition)
+    elif isinstance(definition, PermutationDefinition):
+        layout.has_permutations = True
+        return _PermutationNode(definition)
+    elif isinstance(definition, BaseDefinition):
+        return _build_group(definition, layout, requires)
+    elif isinstance(definition, (DynamicStructureDefinition, StaticStructureDefinition)):
+        return _build_structure(definition, layout, requires)
+    else:
+        raise TypeError(f"Cannot encode a definition of type {type(definition).__name__}")
+    _register(node, layout, requires)
+    if isinstance(node, _CategoricalLeaf):
+        layout.moves.append(CategoricalMove("cat", [node.slot], categories=len(node.categories)))
+    elif isinstance(node, _SubsetNode):
+        layout.moves.append(CategoricalMove("subset", [bit.slot for bit in node.bits],
+                                            min_size=node.min_size, max_size=node.max_size))
+    return node
+
+
+def _build_group(definition: BaseDefinition, layout: Layout, requires: List[_Requirement]) -> _GroupNode:
+    names = list(definition.variable_list())
+    # Controllers first, so that a conditional variable can point at the coordinate of its controller.
+    conditional = [name for name in names if definition.get_condition(name) is not None]
+    children: Dict[str, Any] = {}
+    for name in names:
+        if name not in conditional:
+            children[name] = _build(definition.get(name), layout, requires)
+    for name in conditional:
+        controller_name, values = definition.get_condition(name)  # type: ignore[misc]
+        controller = children[controller_name]
+        if isinstance(controller, _CategoricalLeaf):
+            requirement = _Requirement("cat", controller.slot, tuple(controller.encode(v) for v in values))
+        else:
+            requirement = _Requirement("int", controller.slot, tuple(int(v) for v in values), leaf=controller)
+        children[name] = _build(definition.get(name), layout, requires + [requirement])
+    return _GroupNode({name: children[name] for name in names})
+
+
+def _build_structure(definition: Any, layout: Layout, requires: List[_Requirement]) -> _StructureNode:
+    length: Optional[_NumericLeaf] = None
+    fixed = 0
+    if isinstance(definition, DynamicStructureDefinition):
+        _, low, high, step, _ = definition.get_attributes()
+        length = _NumericLeaf(low, high, step, integer=True, log=False)
+        _register(length, layout, requires)
+    else:
+        fixed = definition.get_capacity()
+    positions = []
+    for i in range(definition.get_capacity()):
+        base = definition.get_base(i) if definition.is_positional() else definition.get_base()
+        here = list(requires)
+        if length is not None:
+            here.append(_Requirement("length", length.slot, position=i, leaf=length))
+        positions.append(_build(base, layout, here))
+    return _StructureNode(length, fixed, positions)

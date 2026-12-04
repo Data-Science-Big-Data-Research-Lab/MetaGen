@@ -11,6 +11,17 @@
   runs until the budget of the pandemic is spent, or until it goes a thousand iterations in a
   row without a new infection. Its launcher needs `max_evaluations` or `timeout`.
 
+### Changes
+
+- **`GaussianProcessSearch` runs on a Gaussian process written for MetaGen** from the literature
+  it cites, with the same parameters. A solution becomes a block of numbers and a block of
+  categories, with a Matérn 5/2 kernel on the first, an overlap kernel on the second and a
+  learned blend of both; the length scales have a prior that grows with the number of
+  dimensions, and the values go through a Yeo-Johnson transformation before the fit. The search
+  stays within a trust region around the best solution of the current local run, and the run
+  starts from a scrambled Sobol sequence. Runs with a seed give other results than in 1.9.0.
+- **The whole package is under GPL-3.0-or-later**, with no third-party code in it.
+
 ## 1.9.0
 
 MetaGen 1.9.0 adds `GaussianProcessSearch`, Bayesian optimization with a Gaussian process, for
