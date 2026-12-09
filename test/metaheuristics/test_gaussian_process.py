@@ -127,6 +127,24 @@ def test_steps_stay_on_their_grid():
     assert sorted(set(np.round(frac.decode_array(np.linspace(0, 1, 101)), 9))) == [0.1, 0.35, 0.6, 0.85]
 
 
+@pytest.mark.parametrize("low, high", [(1, 4), (10, 13), (1, 1000)])
+def test_an_integer_on_a_logarithmic_scale_gives_each_value_the_stretch_of_the_logarithm_closest_to_it(low, high):
+    """Each integer k takes the coordinates whose value rounds to it, [log(k − ½), log(k + ½)] on the logarithm, its
+    ends included, as an integer drawn on a logarithmic scale by the framework."""
+    domain = Domain()
+    domain.define_integer("k", low, high, log=True)
+    leaf = build_layout(domain).numeric[0]
+    count = 200_000
+    values = leaf.decode_array((np.arange(count) + 0.5) / count)
+    span = math.log(high + 0.5) - math.log(low - 0.5)
+    for k in sorted({low, low + 1, high - 1, high}):
+        expected = (math.log(k + 0.5) - math.log(k - 0.5)) / span
+        assert np.mean(values == k) == pytest.approx(expected, abs=1e-4)
+    for k in range(low, min(high, low + 50) + 1):
+        assert leaf.decode(leaf.encode(k)) == k
+        assert leaf.snap_array(np.array([leaf.encode(k)]))[0] == pytest.approx(leaf.encode(k))
+
+
 def test_subsets_keep_their_sizes():
     layout = build_layout(_mixed_domain())
     rng = np.random.default_rng(2)

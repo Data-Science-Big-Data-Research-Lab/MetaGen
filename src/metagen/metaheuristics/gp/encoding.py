@@ -22,7 +22,8 @@
 #
 # - integers and numbers with a step are relaxed to the cube, split in as many equal cells as the grid has points, and
 #   every point is brought to the center of its cell (Garrido-Merchán and Hernández-Lobato, 2020);
-# - a logarithmic definition is encoded on the logarithm of its value;
+# - a logarithmic definition is encoded on the logarithm of its value; an integer on a logarithmic scale takes the
+#   stretch of the logarithm whose values round to it, ``[log(k − ½), log(k + ½)]``, as the framework draws it;
 # - a variable whose condition does not hold, and a position past the length of a dynamic structure, take a fixed value
 #   (Lévesque et al., 2017): the center of the cube on a numeric coordinate, a category of its own, "absent", on a
 #   categorical one;
@@ -91,13 +92,22 @@ class _NumericLeaf:
         cells of the cube, so that every point of the grid takes the same share of it."""
         return (k + 0.5) / (self.points + 1)
 
+    def _log_bounds(self) -> Tuple[float, float]:
+        """The ends of the cube on the logarithm: half a unit beyond the bounds of an integer, so that its first and its
+        last value take the whole stretch that rounds to them."""
+        # Before this margin the ends were log(low) and log(high), and each end of the range took half its stretch: on
+        # an integer of [1, 4], 0.29 of the cube went to 1 instead of 0.5 (review of the gp2 branch, 9 Dec 2026).
+        if self.integer:
+            return math.log(self.low - 0.5), math.log(self.high + 0.5)
+        return math.log(self.low), math.log(self.high)
+
     def encode(self, value: Any) -> float:
         if value is None:
             return NEUTRAL
         v = float(value)
         if self.log:
-            span = math.log(self.high) - math.log(self.low)
-            return 0.0 if span == 0 else (math.log(v) - math.log(self.low)) / span
+            low, high = self._log_bounds()
+            return 0.0 if high == low else (math.log(v) - low) / (high - low)
         if self.step is not None:
             return float(self._cell(round((v - self.low) / self.step)))
         span = self.top - self.low
@@ -107,7 +117,8 @@ class _NumericLeaf:
         """The values of coordinates ``u`` (any shape), on the grid when the variable is discrete."""
         u = np.clip(u, 0.0, 1.0)
         if self.log:
-            values = np.exp(math.log(self.low) + u * (math.log(self.high) - math.log(self.low)))
+            low, high = self._log_bounds()
+            values = np.exp(low + u * (high - low))
             if self.integer:
                 values = np.clip(np.round(values), self.low, self.high)
             return values
@@ -123,8 +134,8 @@ class _NumericLeaf:
             return np.clip(u, 0.0, 1.0)
         values = self.decode_array(u)
         if self.log:
-            span = math.log(self.high) - math.log(self.low)
-            return np.zeros_like(u) if span == 0 else (np.log(values) - math.log(self.low)) / span
+            low, high = self._log_bounds()
+            return np.zeros_like(u) if high == low else (np.log(values) - low) / (high - low)
         assert self.step is not None
         return np.asarray(self._cell(np.round((values - self.low) / self.step)), dtype=float)
 
