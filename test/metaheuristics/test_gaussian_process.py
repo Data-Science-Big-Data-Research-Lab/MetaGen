@@ -417,6 +417,27 @@ def test_the_permutation_proposed_is_that_of_the_best_solution_moved_by_one_swap
         assert sorted(proposed["order"]) == [1, 2, 3, 4, 5, 6]
 
 
+def test_a_domain_of_permutations_alone_is_searched_from_the_best_solution():
+    """With no coordinate in the model, every proposal is the permutation of the best solution moved by one swap,
+    alone and in a batch."""
+    domain = Domain()
+    domain.define_permutation("order", [1, 2, 3, 4, 5])
+    target = [1, 2, 3, 4, 5]
+
+    def fitness(solution):
+        return sum(abs(a - b) for a, b in zip(solution["order"], target))
+
+    search = GaussianProcessSearch(domain, fitness, max_evaluations=15, seed=0)
+    search.run()
+    assert search.evaluations == 15
+    history = list(search.current_solutions)
+    best = min(history, key=lambda solution: solution.get_fitness())
+    for proposed in search.propose_batch(history, 3):
+        moved = [i for i, (a, b) in enumerate(zip(proposed["order"], best["order"])) if a != b]
+        assert len(moved) == 2
+        assert sorted(proposed["order"]) == target
+
+
 # ---------------------------------------------------------------- the batch of the global model
 
 def test_a_batch_of_one_is_the_sequential_proposal():

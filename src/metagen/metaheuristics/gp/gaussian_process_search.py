@@ -303,6 +303,10 @@ class GaussianProcessSearch(Metaheuristic):
         start = min(self.population_size, len(history))
         region = replay_region(fitness.tolist(), start, dimensions)
         global_best = int(np.argmin(y))
+        if layout.d_x + layout.d_h == 0:
+            # Nothing to model, only permutations: each proposal is that of the best solution moved by one swap.
+            return [layout.decode(xn[global_best], xc[global_best], template=history[global_best], rng=rng)
+                    for _ in range(count)]
         center: int
         length: Optional[float]
         if region.restart:
