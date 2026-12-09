@@ -18,9 +18,12 @@ from metagen.framework import Domain
 from metagen.framework.rng import set_seed
 from metagen.metaheuristics import GaussianProcessSearch
 from metagen.metaheuristics.gp import model as model_module
-from metagen.metaheuristics.gp.acquisition import L_INIT, L_MAX, L_MIN, log_ei, log_h, replay_region
+from metagen.metaheuristics.gp import gaussian_process_search as search_module
+from metagen.metaheuristics.gp.acquisition import (L_INIT, L_MAX, L_MIN, Proposer, SearchOptions, hamming_radius,
+                                                   log_ei, log_h, region_bounds, replay_region)
 from metagen.metaheuristics.gp.encoding import NEUTRAL, Layout, build_layout
-from metagen.metaheuristics.gp.model import NOISE_BOUNDS, Hyperparameters, _Objective, fit, kernel, one_hot
+from metagen.metaheuristics.gp.model import (NOISE_BOUNDS, Hyperparameters, _Objective, fit, kernel, one_hot,
+                                             transform_values)
 from metagen.metaheuristics.tools import solution_class
 
 
@@ -254,6 +257,36 @@ def test_the_noise_stays_above_its_floor():
     assert NOISE_BOUNDS[0] * (1 - 1e-9) <= model.h.noise < 1e-4
 
 
+@pytest.mark.parametrize("d_x, d_h", [(1, 0), (3, 1), (20, 10), (100, 0)])
+def test_the_prior_of_the_length_scales_grows_with_the_dimensions(d_x, d_h):
+    """LogNormal(√2 + ln(D)/2, √3) on every length scale (Hvarfner et al., 2024, eq. 4), D counting both blocks; the
+    fit starts from its mode, exp(μ − σ²)."""
+    xn = np.random.default_rng(0).random((4, d_x))
+    xc = np.zeros((4, d_h), dtype=np.int64)
+    cardinalities = np.full(d_h, 3, dtype=int)
+    objective = _Objective(xn, xc, np.zeros(4), cardinalities, True)
+    dimensions = d_x + d_h
+    assert objective.mu == pytest.approx(math.sqrt(2) + math.log(dimensions) / 2)
+    assert objective.sigma == pytest.approx(math.sqrt(3))
+    assert objective.prior_mode() == pytest.approx(math.sqrt(2) + math.log(dimensions) / 2 - 3)
+
+
+def test_the_values_are_standardized_then_yeo_johnson_then_standardized_again():
+    """A skewed set of values, as the errors of a model with a few very bad settings, comes out of the transformation
+    close to symmetric and in the same order."""
+    from scipy.stats import skew, yeojohnson
+
+    y = np.exp(np.random.default_rng(3).normal(0, 1.5, 200))
+    out = transform_values(y)
+    standardized = (y - y.mean()) / y.std()
+    expected, _ = yeojohnson(standardized)
+    expected = (expected - expected.mean()) / expected.std()
+    assert np.allclose(out, expected)
+    assert abs(skew(out)) < abs(skew(standardized)) / 4
+    assert np.array_equal(np.argsort(out), np.argsort(y))
+    assert out.mean() == pytest.approx(0.0, abs=1e-12) and out.std() == pytest.approx(1.0)
+
+
 def test_a_failed_fit_is_logged_and_keeps_the_starting_parameters(monkeypatch, caplog):
     layout, xn, xc, y = _model_inputs(_mixed_domain(), 12)
 
@@ -287,6 +320,78 @@ def test_region_grows_after_successes_and_follows_the_best():
     fitness = [5.0, 4.0, 3.0, 6.0, 7.0, 2.0, 1.0, 0.5]
     region = replay_region(fitness, 5, 4)
     assert region.length == pytest.approx(min(2 * L_INIT, L_MAX)) and region.center == 7
+
+
+def test_a_tie_with_the_center_is_a_failure():
+    """Only a strict improvement is a success: three values equal to the best do not grow the region nor move it."""
+    fitness = [5.0, 4.0, 3.0, 6.0, 7.0, 3.0, 3.0, 3.0]
+    region = replay_region(fitness, 5, 10)
+    assert region.length == L_INIT and region.center == 2
+
+
+def test_the_box_of_the_region_is_longer_along_the_longer_length_scales():
+    """Side ``ℓ_i L / (Π ℓ_j)^(1/d)`` (Eriksson et al., 2019): proportional to each length scale, with the volume of a
+    cube of side L, and cut to the unit cube."""
+    center = np.array([0.5, 0.5, 0.995])
+    lengths = np.array([2.0, 8.0, 0.5])
+    low, high = region_bounds(center, 0.1, lengths)
+    weights = lengths / math.exp(np.log(lengths).mean())
+    assert np.allclose(weights, [1.0, 4.0, 0.25])
+    assert np.allclose(low, [0.45, 0.3, 0.9825]) and np.allclose(high, [0.55, 0.7, 1.0])
+    assert high[1] - low[1] == pytest.approx(4 * (high[0] - low[0]))
+
+
+def _away_from_the_center(seed: int):
+    """A process fitted to ten categorical variables whose values improve the more of them differ from a center, and
+    that center: the acquisition would take a search as far from it as it is allowed to go."""
+    domain = Domain()
+    for i in range(10):
+        domain.define_categorical(f"c{i}", list(range(5)))
+    layout = build_layout(domain)
+    rng = np.random.default_rng(seed)
+    center = rng.integers(0, 5, layout.d_h)
+    xc = rng.integers(0, 5, (60, layout.d_h))
+    xc[0] = center
+    y = -(xc != center).sum(1).astype(float)
+    y = (y - y.mean()) / y.std()
+    model = fit(np.zeros((60, 0)), xc, y, layout.cardinalities, True)
+    return layout, model, center, float(y.min())
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_candidates_and_proposals_stay_within_the_hamming_radius(seed):
+    layout, model, center, best = _away_from_the_center(seed)
+    length = 0.15
+    radius = hamming_radius(length, layout.d_h)
+    assert radius == 2
+    proposer = Proposer(layout, model, best, (np.zeros(0), center), length, SearchOptions(n_candidates=256),
+                        np.random.default_rng(seed))
+    _, candidates = proposer.candidates()
+    assert ((candidates != center).sum(1) <= radius).all()
+    _, proposed = proposer.propose(set())
+    assert 1 <= int((proposed != center).sum()) <= radius
+    # Without a region the search goes further.
+    free = Proposer(layout, model, best, (np.zeros(0), center), None, SearchOptions(n_candidates=256),
+                    np.random.default_rng(seed))
+    assert int((free.propose(set())[1] != center).sum()) > radius
+
+
+def test_a_local_search_stops_after_three_steps_in_a_row_without_improvement():
+    """Steps that improve reset the count: two improving steps and three that do not make five."""
+    layout, xn, xc, y = _model_inputs(_mixed_domain(), 12)
+    model = fit(xn, xc, y, layout.cardinalities, True)
+    proposer = Proposer(layout, model, float(y.min()), (xn[0], xc[0]), None, SearchOptions(),
+                        np.random.default_rng(0))
+    calls = []
+
+    def categorical_step(xn_row, xc_row, value):
+        calls.append(value)
+        return xn_row, xc_row.copy(), value + (1.0 if len(calls) <= 2 else 0.0)
+
+    proposer._categorical_step = categorical_step  # type: ignore[method-assign]
+    proposer._numeric_step = lambda xn_row, xc_row, value: (xn_row, xc_row, value)  # type: ignore[method-assign]
+    _, _, value = proposer.local_search(xn[0], xc[0], 0.0)
+    assert len(calls) == 5 and value == 2.0
 
 
 # ---------------------------------------------------------------- runs
@@ -479,3 +584,32 @@ def test_a_batch_proposes_distinct_solutions_none_of_them_evaluated():
     batch = search.propose_batch(history, 4)
     keys = [Layout.key(*layout.encode(solution)) for solution in batch]
     assert len(set(keys)) == 4 and not set(keys) & evaluated
+
+
+def test_each_proposal_of_a_batch_sees_the_ones_before_it_at_the_best_value(monkeypatch):
+    """The constant liar (Ginsbourger et al., 2010, CL-min): the k-th proposal of a batch comes from a process with
+    the k − 1 before it added at the best transformed value, with the parameters of the first fit."""
+    search = GaussianProcessSearch(_small_domain(), _sphere, max_evaluations=15, seed=2)
+    search.run()
+    history = list(search.current_solutions)
+    seen = []
+
+    class Recording(Proposer):
+        def __init__(self, layout, model, best_value, *args, **kwargs):
+            seen.append((model, best_value))
+            super().__init__(layout, model, best_value, *args, **kwargs)
+
+    monkeypatch.setattr(search_module, "Proposer", Recording)
+    batch = search.propose_batch(history, 3)
+    assert len(seen) == 3
+    first, best_value = seen[0]
+    assert first.xn.shape[0] == len(history)
+    layout = search.layout
+    for k, (model, value) in enumerate(seen):
+        assert value == best_value and model.h is first.h
+        assert model.xn.shape[0] == len(history) + k
+        assert np.allclose(model.y[len(history):], best_value)
+        for j in range(k):
+            pending_n, pending_c = layout.encode(batch[j])
+            assert np.allclose(model.xn[len(history) + j], pending_n)
+            assert np.array_equal(model.xc[len(history) + j], pending_c)
