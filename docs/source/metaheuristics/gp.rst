@@ -41,7 +41,9 @@ random neighbor on the categories, where a subset gains, loses or swaps one elem
 Under the global distribution model an iteration fits one process to the solutions evaluated and
 proposes one solution per slice: each one is sought with those proposed before it taken as
 evaluated at the best value so far, the constant liar of Ginsbourger et al. (2010), so that they
-differ.
+differ. The global model is the one that suits |gp|: under the islands model each island proposes
+from its share of the solutions, which does not keep the order they were evaluated in, so its trust
+region seldom shrinks or restarts.
 
 Fitting the process costs more as the solutions grow, with the cube of their number, so past 300
 solutions, while the search stays within a trust region, the process sees only those near it and

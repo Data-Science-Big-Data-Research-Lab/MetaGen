@@ -104,7 +104,10 @@ class GaussianProcessSearch(Metaheuristic):
     those near it and the 50 best. Under the global distribution model an iteration fits one
     process to the solutions evaluated and proposes one solution per slice, each one with those proposed before it taken as
     evaluated at the best value so far (a constant liar), so that they differ; the slices
-    evaluate them, and an iteration costs as many evaluations as there are slices.
+    evaluate them, and an iteration costs as many evaluations as there are slices. The global
+    model is the one that suits this metaheuristic: under the islands model each island
+    proposes from its share of the solutions, which does not keep the order they were evaluated
+    in, so its trust region seldom shrinks or restarts.
 
     :param domain: The problem domain that defines the solution space
     :type domain: Domain

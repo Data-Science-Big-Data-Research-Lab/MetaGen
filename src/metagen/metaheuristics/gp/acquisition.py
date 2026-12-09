@@ -103,11 +103,16 @@ class Region:
     restarts: int
 
 
-def replay_region(fitness: Sequence[float], start: int, dimensions: int, batch: int = 1) -> Region:
+def replay_region(fitness: Sequence[float], start: int, dimensions: int) -> Region:
     """The trust region after the evaluations ``fitness`` (in order), the first ``start`` of which are the initial
-    design. Successes and failures as in TuRBO (Eriksson et al., 2019, sec. 2 and app. D): ``τ_succ = 3``,
-    ``τ_fail = ⌈D/q⌉``; on a restart the next proposal is global and the region starts again around what it finds."""
-    tau_fail = max(1, math.ceil(dimensions / batch))
+    design. Successes and failures as in TuRBO (Eriksson et al., 2019, sec. 2 and app. D), counted per evaluation:
+    ``τ_succ = 3``, ``τ_fail = D``; on a restart the next proposal is global and the region starts again around what
+    it finds."""
+    # TuRBO counts per batch of q proposals, with τ_fail = ⌈D/q⌉ failed batches. The history is a flat list that does
+    # not keep where a batch of the global distribution model starts and ends, so the count goes per evaluation: D
+    # evaluations without improvement are about ⌈D/q⌉ failed batches of q (decision of 9 Dec 2026,
+    # metagen-auditoria/mediciones/gp2/SPEC.md, section 4.8).
+    tau_fail = max(1, dimensions)
     values = [v if math.isfinite(v) else math.inf for v in fitness]
     center = int(np.argmin(values[:start])) if start > 0 else 0
     length, successes, failures, restarts = L_INIT, 0, 0, 0
