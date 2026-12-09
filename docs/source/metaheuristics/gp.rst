@@ -7,8 +7,8 @@ Bayesian optimization with a Gaussian process
 process to the solutions evaluated so far and evaluates, in each iteration, the solution that
 maximizes the expected improvement over the best one (Jones et al., 1998), here in the numerically
 stable form of its logarithm (Ament et al., 2023). Every evaluation informs the next, which makes
-it a good choice when each evaluation is expensive, such as training a model, and the budget is a
-few dozen or a few hundred evaluations. It starts from a scrambled Sobol sequence over the domain.
+it a good choice when each evaluation is expensive, such as training a model (Snoek et al., 2012),
+and the budget is a few dozen or a few hundred evaluations. It starts from a scrambled Sobol sequence over the domain.
 
 **The domain** becomes two blocks. Numbers go to a unit cube, one dimension per real, integer or
 number with a step; integers and numbers with a step are searched on their grid (Garrido-Merchán and
@@ -38,13 +38,14 @@ points of the region, which alternate a step of gradient ascent on the numbers w
 random neighbor on the categories, where a subset gains, loses or swaps one element (Wan et al.,
 2021). The region is worked out again from the solutions evaluated at every iteration.
 
-Under the global distribution model an iteration fits one process to every solution evaluated and
+Under the global distribution model an iteration fits one process to the solutions evaluated and
 proposes one solution per slice: each one is sought with those proposed before it taken as
 evaluated at the best value so far, the constant liar of Ginsbourger et al. (2010), so that they
 differ.
 
 Fitting the process costs more as the solutions grow, with the cube of their number, so past 300
-solutions the process sees only those near the trust region and the 50 best; for runs of thousands
+solutions, while the search stays within a trust region, the process sees only those near it and
+the 50 best; for runs of thousands
 of evaluations |kernel_tpe| or a population-based metaheuristic suit better. The process runs many
 operations on small matrices, and they run on one thread of the linear algebra library (through
 ``threadpoolctl``, which the package installs), which is faster for matrices of that size. The
@@ -73,6 +74,7 @@ function runs.
 
 .. autoclass:: metagen.metaheuristics.GaussianProcessSearch
     :members:
+    :exclude-members: layout
     :show-inheritance:
 
 References
@@ -104,6 +106,8 @@ References
 - Ru, B., Alvi, A. S., Nguyen, V., Osborne, M. A. and Roberts, S. J. (2020). Bayesian optimisation
   over multiple continuous and categorical inputs. *Proceedings of the 37th International
   Conference on Machine Learning*, PMLR 119.
+- Snoek, J., Larochelle, H. and Adams, R. P. (2012). Practical Bayesian optimization of machine
+  learning algorithms. *Advances in Neural Information Processing Systems 25*.
 - Wan, X., Nguyen, V., Ha, H., Ru, B., Lu, C. and Osborne, M. A. (2021). Think global and act local:
   Bayesian optimisation over high-dimensional categorical and mixed search spaces. *Proceedings of
   the 38th International Conference on Machine Learning*, PMLR 139.

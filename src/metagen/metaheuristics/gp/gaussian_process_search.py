@@ -100,9 +100,9 @@ class GaussianProcessSearch(Metaheuristic):
 
     A run costs ``population_size + max_iterations`` evaluations. Fitting the process grows
     with the cube of the number of solutions it sees, so each iteration costs more than the one
-    before; past 300 solutions it sees only those near the trust region and the 50 best. Under
-    the global distribution model an iteration fits one process to every solution evaluated
-    and proposes one solution per slice, each one with those proposed before it taken as
+    before; past 300 solutions, while the search stays within a trust region, it sees only
+    those near it and the 50 best. Under the global distribution model an iteration fits one
+    process to the solutions evaluated and proposes one solution per slice, each one with those proposed before it taken as
     evaluated at the best value so far (a constant liar), so that they differ; the slices
     evaluate them, and an iteration costs as many evaluations as there are slices.
 
@@ -152,7 +152,6 @@ class GaussianProcessSearch(Metaheuristic):
     # dimensions. The trust region is replayed from the history at every iteration rather than
     # kept on self, and the encoding of each solution is a cache, not state (F-40).
 
-    keeps_warmup = True
     default_max_iterations = 100
 
     def __init__(self, domain: Domain, fitness_function: Callable[[Solution], float],
