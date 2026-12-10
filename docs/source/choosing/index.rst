@@ -45,14 +45,14 @@ Which one to use
       - A Tree-structured Parzen Estimator that models each variable with a mixture of kernels and makes **one evaluation per iteration**, the candidate that maximizes l(x)/g(x); for fitness functions that are expensive to evaluate.
       - ``population_size × (warmup_iterations + 1) + max_iterations``
     * - |gp|
-      - Bayesian optimization: it fits a Gaussian process to every solution evaluated and makes **one evaluation per iteration**, the solution that maximizes the expected improvement; for fitness functions that are expensive to evaluate and budgets of a few hundred evaluations at most.
+      - Bayesian optimization: it fits a Gaussian process to the solutions evaluated and makes **one evaluation per iteration**, the solution that maximizes the expected improvement; for fitness functions that are expensive to evaluate and budgets of a few hundred evaluations at most.
       - ``population_size + max_iterations``
     * - |cvoa| and |probabilistic_cvoa|
       - The Coronavirus Optimization Algorithm, with two strain classes that differ in how deaths, superspreaders and isolation are decided. Run through a launcher (see :ref:`the section below <choosing/index:Running CVOA>`).
-      - set by the pandemic, not by a parameter
+      - set by the pandemic, or by ``max_evaluations`` of the launcher
 
 
-**Tuning hyperparameters on a short budget.** When every evaluation trains a model and the budget is a few dozen or a few hundred evaluations, start with |gp| or |kernel_tpe|: their models take in every evaluation as soon as it is made, so each one informs the next candidate from the first iterations on. |gp| models how the variables act together and suits the smallest budgets; its own cost grows with the cube of the evaluations made, while |kernel_tpe| stays cheap for budgets of thousands. The genetic algorithms, |sa|, |hc| and |ts| make the most of budgets in the hundreds.
+**Tuning hyperparameters on a short budget.** When every evaluation trains a model and the budget is a few dozen or a few hundred evaluations, start with |gp| or |kernel_tpe|: their models take in every evaluation as soon as it is made, so each one informs the next candidate from the first iterations on. |gp| models how the variables act together and suits the smallest budgets; its own cost grows with the cube of the solutions it fits to (past 300, only those near its trust region and the 50 best), while |kernel_tpe| stays cheap for budgets of thousands. The genetic algorithms, |sa|, |hc| and |ts| make the most of budgets in the hundreds. CVOA is run for this task with the strains of ``tuning_strains`` (see :ref:`choosing/index:Tuning hyperparameters with CVOA`).
 
 **The memetic algorithm suits longer runs.** |mm| refines every child with a local search, so one of its iterations costs many evaluations. With a budget of a few dozen evaluations it gets through very few iterations, and since the limits are checked between iterations (see :ref:`choosing/index:Setting a budget`), the last one can take it well past ``max_evaluations``.
 
@@ -278,5 +278,40 @@ Every newly infected individual is evaluated, and until social distancing the po
     best_solution = cvoa_launcher([StrainProperties("Strain#1")], domain, counted_fitness, seed=0,
                                   max_evaluations=500)
     print(len(calls))   # 500
+
+Tuning hyperparameters with CVOA
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+With the setup of the defaults a pandemic over a continuous domain grows large. ``tuning_strains`` gives another setup, for a fitness function that trains a model and a budget of tens or hundreds of evaluations: each carrier infects few individuals and most of them travel, so the pandemic stays small and lasts for many iterations. These strains have no limit of iterations (``pandemic_duration=None``), so the budget is what stops them, and the launcher raises an error without ``max_evaluations`` or ``timeout``. A strain also ends when it goes a thousand iterations in a row without a new infection, as on a small discrete domain explored in full.
+
+.. code-block:: python
+
+    from sklearn.datasets import load_wine
+    from sklearn.model_selection import cross_val_score
+    from sklearn.tree import DecisionTreeClassifier
+
+    from metagen.framework import Domain, Solution
+    from metagen.metaheuristics import cvoa_launcher, tuning_strains
+
+    x, y = load_wine(return_X_y=True)
+
+    domain = Domain()
+    domain.define_integer("max_depth", 2, 20)
+    domain.define_real("ccp_alpha", 0.0, 0.05)
+    domain.define_categorical("criterion", ["gini", "entropy"])
+
+    def fitness(solution: Solution) -> float:
+        model = DecisionTreeClassifier(max_depth=solution["max_depth"], ccp_alpha=solution["ccp_alpha"],
+                                       criterion=solution["criterion"], random_state=0)
+        return 1 - cross_val_score(model, x, y, cv=3).mean()
+
+    best_solution = cvoa_launcher(tuning_strains(), domain, fitness, seed=0, max_evaluations=100)
+
+``tuning_strains(n)`` gives ``n`` strains, two by default. They share the budget: more strains explore from more patients zero at once, each with fewer evaluations, so they call for a larger budget. Any property can be changed with ``_replace``, as in any named tuple:
+
+.. code-block:: python
+
+    strains = [strain._replace(p_travel=0.5) for strain in tuning_strains(3)]
+    best_solution = cvoa_launcher(strains, domain, fitness, seed=0, timeout=2)
 
 ``cvoa_launcher`` runs each strain in a thread; ``distributed_cvoa_launcher`` runs each strain as a Ray task (see :doc:`../distributed_execution/special`). The launchers, the strain properties and the strain classes are documented in :doc:`../metaheuristics/cvoa`.

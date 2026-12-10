@@ -1,5 +1,57 @@
 # Changelog
 
+## 2.0.0
+
+MetaGen 2.0.0 removes the module paths, names and methods that 1.8.0 deprecated; runs
+`GaussianProcessSearch` on a Gaussian process written for MetaGen, so the whole package is under
+GPL-3.0-or-later; lets an integer or a real definition give its bounds by name; and adds strains
+of CVOA set up to tune hyperparameters. A `Domain` pickled by 1.1.0 or a later release loads and
+works in 2.0.0.
+
+### New
+
+- **`tuning_strains`** gives the strains of a CVOA pandemic set up to tune the hyperparameters
+  of a model, two by default: each carrier infects few individuals and the pandemic lasts until
+  the budget of its launcher is spent. The defaults of `StrainProperties` are the same.
+- **A strain of CVOA with no limit of iterations**: `StrainProperties(pandemic_duration=None)`
+  runs until the budget of the pandemic is spent, or until it goes a thousand iterations in a
+  row without a new infection. Its launcher needs `max_evaluations` or `timeout`.
+
+### Changes
+
+- **`GaussianProcessSearch` runs on a Gaussian process written for MetaGen** from the literature
+  it cites, with the same parameters. A solution becomes a block of numbers and a block of
+  categories, with a Matérn 5/2 kernel on the first, an overlap kernel on the second and a
+  learned blend of both; the length scales have a prior that grows with the number of
+  dimensions, and the values go through a Yeo-Johnson transformation before the fit. The search
+  stays within a trust region around the best solution of the current local run, and the run
+  starts from a scrambled Sobol sequence. Runs with a seed give other results than in 1.9.0.
+- **The whole package is under GPL-3.0-or-later**, with no third-party code in it.
+- **`IntegerDefinition` and `RealDefinition` name their bounds**: `min_value`, `max_value` and
+  `step`, besides `log` and `get_attributes()`.
+
+### Removed
+
+What 1.8.0 deprecated:
+
+- The module paths of the 1.x releases that were renamed, such as `metagen.metaheuristics.ga`
+  or `metagen.metaheuristics.cvoa.cvoa_local`: importing one fails, as for any module that does
+  not exist; the documentation uses the current ones.
+- `CVOA.infect_individuals` and `CVOA.update_new_infected_population`; the class methods
+  `CVOA.infect_individuals_from` and `CVOA.admit` take the state of the pandemic and the
+  properties of the strain: `cvoa.infect_individuals(carrier, distance, n)` is
+  `type(cvoa).infect_individuals_from(cvoa.global_state, cvoa.fitness_function,
+  cvoa.strain_properties, carrier, distance, n, cvoa.time)`, and
+  `cvoa.update_new_infected_population(population, individual)` is
+  `type(cvoa).admit(cvoa.global_state, cvoa.strain_properties, population, individual)`.
+- `BaseDefinition.get_by_index(i)`, which is `core.get(core.variable_list()[i])`;
+  `BaseStructureDefinition.check_base_value(value, index)`, which is
+  `structure.get_base(index).check_value(value)`; and `BaseStructureDefinition.is_base`,
+  `Primitives.is_basic_vector_sequence_value` and `Primitives.is_layer_vector_sequence_value`,
+  which the package does not use.
+- The names of `metagen.framework.solution.literals` other than `Basic`, `BasicVector`,
+  `SolLayer`, `SolLayerVector`, `SolVector` and `InputValue`.
+
 ## 1.9.0
 
 MetaGen 1.9.0 adds `GaussianProcessSearch`, Bayesian optimization with a Gaussian process, for

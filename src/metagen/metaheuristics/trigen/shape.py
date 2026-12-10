@@ -26,7 +26,7 @@ import numpy as np
 
 from metagen.framework import Domain, Solution
 from metagen.framework.rng import get_numpy_rng, get_rng
-from metagen.framework.domain import DynamicStructureDefinition
+from metagen.framework.domain import CategoricalDefinition, DynamicStructureDefinition
 from metagen.metaheuristics.genetic.genetic_tools import GAConnector, GAStructure
 from metagen.metaheuristics.tools import solution_class
 from metagen.triclustering import surface as plane
@@ -747,10 +747,11 @@ def shape_named(name: str, ordered: Sequence[int] = (), **options: Any) -> Shape
 def _bounds(solution: Solution, name: str) -> Tuple[int, int]:
     """The smallest and largest value of a variable of a window: an integer, or a
     categorical of one value when it can only take that one."""
-    attributes = cast(Any, solution.get(name)).get_definition().get_attributes()
-    if attributes[0] == "CATEGORICAL":
-        return int(attributes[1][0]), int(attributes[1][0])
-    return int(attributes[1]), int(attributes[2])
+    definition = cast(Any, solution.get(name)).get_definition()
+    if isinstance(definition, CategoricalDefinition):
+        value = int(definition.get_attributes()[1][0])
+        return value, value
+    return int(definition.min_value), int(definition.max_value)
 
 
 def _fixed_or_integer(domain: Domain, name: str, low: int, high: int) -> None:

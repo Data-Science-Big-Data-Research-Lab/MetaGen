@@ -64,7 +64,8 @@ def sample_from_values(tpe_type, best_values, worst_values):
     :return: The value drawn, not yet placed on the grid of the step.
     :rtype: float
     """
-    _, min_value, max_value, _ = tpe_type.get_definition().get_attributes()
+    numeric = tpe_type.get_definition()
+    min_value, max_value = numeric.min_value, numeric.max_value
     if tpe_type.get_definition().log:
         # On a logarithmic scale the model is fitted and sampled on the logarithms.
         drawn = np.exp(_sample(np.log(tpe_type.value), np.log(best_values), np.log(worst_values),
@@ -139,7 +140,8 @@ class TPEInteger(types.Integer):
         :param best_values: The values of the variable in the best reference solutions.
         :param worst_values: Its values in the rest of them.
         """
-        _, min_value, max_value, step = self.get_definition().get_attributes()
+        numeric = self.get_definition()
+        min_value, max_value, step = numeric.min_value, numeric.max_value, numeric.step
 
         best_values = [val.value for val in best_values]
         worst_values = [val.value for val in worst_values]
@@ -177,7 +179,8 @@ class TPEReal(types.Real):
         worst_values = [val.value for val in worst_values]
 
 
-        _, min_value, max_value, step = self.get_definition().get_attributes()
+        numeric = self.get_definition()
+        min_value, max_value, step = numeric.min_value, numeric.max_value, numeric.step
         value = sample_from_values(self, best_values, worst_values)
         if value is None or np.isnan(value):
             value = get_numpy_rng().uniform(min_value, max_value)

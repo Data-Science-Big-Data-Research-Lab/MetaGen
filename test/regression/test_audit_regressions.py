@@ -2935,7 +2935,8 @@ def test_f45_el_aislado_se_cuenta_y_no_bloquea_el_punto(update_isolated):
     en ProbabilisticCVOA."""
     cepa, estado, portador = _portador_y_cepa_local(update_isolated)
 
-    nuevos = cepa.infect_individuals(portador, 1, 5)
+    nuevos = type(cepa).infect_individuals_from(cepa.global_state, cepa.fitness_function, cepa.strain_properties,
+                                                portador, 1, 5, cepa.time)
 
     assert len(nuevos) == 0, "con p_isolation = 1 nadie entra en la poblacion"
     assert estado.get_pandemic_report()["isolated"] == 5, "el informe no cuenta a los aislados"
@@ -2965,7 +2966,8 @@ def test_f45_el_aislado_se_cuenta_en_distribuido():
         estado = RemotePandemicState.remote(Solution(dominio))
         cepa = DistributedCVOA(estado, dominio, fitness, propiedades)
         cepa.time = 1
-        nuevos = cepa.infect_individuals(portador, 1, 5)
+        nuevos = type(cepa).infect_individuals_from(cepa.global_state, cepa.fitness_function, cepa.strain_properties,
+                                                    portador, 1, 5, cepa.time)
         assert len(nuevos) == 0
         # La cepa envia al actor lo que ha escrito antes de la siguiente lectura y al terminar (E-09).
         cepa.global_state.flush()
@@ -4279,18 +4281,23 @@ def test_f83_gp_no_sale_de_la_rejilla_cuando_el_paso_no_divide_al_rango(definir,
 def test_f83_el_muestreo_de_gp_reparte_por_igual_los_puntos_de_la_rejilla():
     """F-83, el sesgo: con un resto menor que medio paso el valor no salia de la rejilla, pero el
     ultimo punto se llevaba el trozo del cubo que sobra. Entero 0..10 con paso 3: de 2048 puntos de
-    Sobol, 630 en el 9 y unos 473 en cada uno de los demas."""
+    Sobol, 630 en el 9 y unos 473 en cada uno de los demas. Desde el 4 dic 2026 el GP es otro (GP2,
+    D1 de `metagen-auditoria/mediciones/gp2/SPEC.md`) y llevaba cada coordenada al punto mas
+    cercano de la rejilla, con los extremos en 0 y 1: el 0 y el 9 se quedaban con medio hueco cada
+    uno. El diseno inicial y los candidatos salen de puntos de Sobol del cubo, asi que la propiedad
+    es la misma: cada punto de la rejilla, el mismo trozo del cubo. Ahora el cubo se parte en tantas
+    celdas iguales como puntos tiene la rejilla."""
     import collections
 
-    import numpy as np
+    from scipy.stats import qmc
 
-    from metagen.metaheuristics.gp.encoding import Layout
+    from metagen.metaheuristics.gp.encoding import build_layout
 
     dominio = Domain()
     dominio.define_integer("k", 0, 10, step=3)
-    disposicion = Layout(dominio)
-    puntos = disposicion.sample(2048, np.random.default_rng(0))
-    recuento = collections.Counter(disposicion.slots[0].value(punto) for punto in puntos[:, 0])
+    hoja = build_layout(dominio).numeric[0]
+    puntos = qmc.Sobol(1, scramble=True, seed=0).random(2048)[:, 0]
+    recuento = collections.Counter(int(valor) for valor in hoja.decode_array(puntos))
     assert recuento == {0: 512, 3: 512, 6: 512, 9: 512}
 
 
@@ -4329,22 +4336,26 @@ def test_f87_gp_no_construye_la_rejilla_de_un_entero_de_rango_amplio():
 def test_p14_un_ajuste_fallido_del_proceso_gaussiano_avisa(monkeypatch, caplog):
     """P-14: si el ajuste de los parametros del nucleo fallaba, `fit_regressor` seguia con los
     parametros por defecto sin registrar nada, y la busqueda perdia calidad de modelo sin que se
-    supiera."""
+    supiera. Desde el 4 dic 2026 el ajuste es el de GP2 (`gp/model.py`, `fit`): si falla, avisa y
+    sigue con los parametros de partida (las longitudes en la moda de su previa)."""
     import logging
 
     import numpy as np
 
-    from metagen.metaheuristics.gp import regressor as modulo
+    from metagen.metaheuristics.gp import model as modulo
 
-    def falla(self, deterministic=False, gtol=1e-2):
+    def falla(*argumentos, **opciones):
         raise RuntimeError("ajuste forzado a fallar")
 
-    monkeypatch.setattr(modulo.GaussianProcessRegressor, "fit", falla)
+    monkeypatch.setattr(modulo, "minimize", falla)
     X = np.random.default_rng(0).random((6, 2))
     y = X.sum(axis=1)
+    y = (y - y.mean()) / y.std()
+    sin_categoricas = np.zeros((6, 0), dtype=np.int64)
     with caplog.at_level(logging.WARNING, logger="metagen_logger"):
-        ajustado = modulo.fit_regressor(X, y, np.zeros(2, dtype=bool))
-    assert ajustado.kernel_scale == 1.0
+        ajustado = modulo.fit(X, sin_categoricas, y, np.zeros(0, dtype=np.int64), False)
+    objetivo = modulo._Objective(X, sin_categoricas, y, np.zeros(0, dtype=np.int64), False)
+    assert np.allclose(np.log(ajustado.h.numeric_lengths), objetivo.prior_mode())
     assert any("ajuste forzado a fallar" in registro.getMessage() for registro in caplog.records)
 
 
@@ -4354,18 +4365,21 @@ def test_p14_un_ajuste_fallido_del_proceso_gaussiano_avisa(monkeypatch, caplog):
 # --------------------------------------------------------------------------------
 
 def test_f88_el_paquete_gp_lleva_la_licencia_de_optuna():
-    """F-88: los modulos de `gp/` traducen partes de Optuna, que es MIT, y solo lo citaban en un
-    comentario de una linea: el aviso de copyright y el texto del permiso no viajaban con el
-    paquete. Van en la cabecera de `metagen/metaheuristics/gp/__init__.py`, que se distribuye
-    siempre; `license-files` sigue siendo solo `LICENSE` (P-01)."""
+    """F-88: los modulos de `gp/` traducian partes de Optuna, que es MIT, y su aviso de copyright y
+    el texto del permiso tenian que viajar con el paquete. Desde el 4 dic 2026 no queda codigo
+    traducido: el GP es propio (GP2, D1 de `metagen-auditoria/mediciones/gp2/SPEC.md`) y todo el
+    paquete es GPL. Lo que este test protege ahora es que el aviso no se quede sin el codigo que lo
+    exigia, ni el codigo sin aviso: ningun modulo de `gp/` dice traducir Optuna, no hay aviso MIT
+    ni `licenses/Optuna-MIT.txt`, y cada modulo lleva la cabecera GPL."""
     import metagen.metaheuristics.gp as gp
 
-    cabecera = pathlib.Path(gp.__file__).read_text(encoding="utf-8")
-    texto = " ".join(linea.lstrip("# ").strip() for linea in cabecera.splitlines())
-    assert "Copyright (c) 2018 Preferred Networks, Inc." in texto
-    assert ("The above copyright notice and this permission notice shall be included in all copies or "
-            "substantial portions of the Software.") in texto
-    assert "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND" in texto
+    carpeta = pathlib.Path(gp.__file__).parent
+    for modulo in sorted(carpeta.glob("*.py")):
+        texto = modulo.read_text(encoding="utf-8")
+        assert "GNU General Public License" in texto, modulo.name
+        assert "Preferred Networks" not in texto and "MIT License" not in texto, modulo.name
+        assert "translate" not in texto.lower() or "optuna" not in texto.lower(), modulo.name
+    assert not (_raiz_del_repo() / "licenses" / "Optuna-MIT.txt").exists()
 
 
 # --------------------------------------------------------------------------------
@@ -4441,48 +4455,69 @@ def test_f86_la_busqueda_local_de_gp_no_recalcula_la_actividad_en_cada_evaluacio
     """F-86: cada evaluacion de la adquisicion pasaba por `Layout.active`, que recorria en Python
     las 291 dimensiones del dominio completo de los tests: el 72 % del tiempo de una busqueda.
     La actividad de un punto solo depende de las dimensiones que la deciden, asi que la busqueda
-    local la calcula una vez por punto y la rehace solo cuando se mueve una de ellas."""
+    local la calcula una vez por punto. Desde el 4 dic 2026 (GP2) el paso numerico la calcula una
+    vez antes de L-BFGS-B, y ninguna de las evaluaciones de L-BFGS-B la vuelve a calcular."""
     from conftest import build_full_domain
 
     from metagen.metaheuristics import GaussianProcessSearch
     from metagen.metaheuristics.gp import acquisition, encoding
 
-    cuentas = {"activa": 0, "evaluacion": 0}
-    activa, evalua = encoding.Layout.active, acquisition.LogExpectedImprovement._evaluate
+    cuentas = {"activa_dentro": 0, "evaluacion_dentro": 0, "optimizaciones": 0}
+    dentro = [False]
+    activa, evalua, minimiza = encoding.Layout.active, acquisition.log_ei, acquisition.minimize
 
-    def activa_contada(self, puntos):
-        cuentas["activa"] += 1
-        return activa(self, puntos)
+    def activa_contada(self, *argumentos):
+        if dentro[0]:
+            cuentas["activa_dentro"] += 1
+        return activa(self, *argumentos)
 
-    def evalua_contada(self, *argumentos):
-        cuentas["evaluacion"] += 1
-        return evalua(self, *argumentos)
+    def evalua_contada(*argumentos, **opciones):
+        if dentro[0]:
+            cuentas["evaluacion_dentro"] += 1
+        return evalua(*argumentos, **opciones)
+
+    def minimiza_contada(*argumentos, **opciones):
+        cuentas["optimizaciones"] += 1
+        dentro[0] = True
+        try:
+            return minimiza(*argumentos, **opciones)
+        finally:
+            dentro[0] = False
 
     monkeypatch.setattr(encoding.Layout, "active", activa_contada)
-    monkeypatch.setattr(acquisition.LogExpectedImprovement, "_evaluate", evalua_contada)
+    monkeypatch.setattr(acquisition, "log_ei", evalua_contada)
+    monkeypatch.setattr(acquisition, "minimize", minimiza_contada)
     GaussianProcessSearch(build_full_domain(), lambda solucion: len(repr(solucion)) % 97 / 97.0,
                           population_size=4, max_iterations=2, seed=0).run()
-    assert cuentas["activa"] * 5 < cuentas["evaluacion"], cuentas
+    assert cuentas["optimizaciones"] > 0 and cuentas["evaluacion_dentro"] > cuentas["optimizaciones"], cuentas
+    assert cuentas["activa_dentro"] == 0, cuentas
 
 
 def test_f86_la_actividad_vectorizada_es_la_de_cada_dimension():
     """F-86: `Layout.active` comprueba cada requisito distinto una vez y combina; da lo mismo que
-    la definicion, dimension a dimension (condiciones, longitudes y estructuras anidadas)."""
+    la definicion, dimension a dimension (condiciones, longitudes y estructuras anidadas). Desde el
+    4 dic 2026 (GP2), con la codificacion en dos bloques: la referencia comprueba cada requisito de
+    cada coordenada punto a punto, decodificando el controlador con su hoja."""
     import numpy as np
     from conftest import build_full_domain
 
-    from metagen.metaheuristics.gp.encoding import Layout
+    from metagen.metaheuristics.gp.encoding import build_layout
 
-    def por_dimension(disposicion, puntos):
-        activa = np.ones(puntos.shape, dtype=bool)
-        for indice, slot in enumerate(disposicion.slots):
-            for clase, fuente, valor in slot.requires:
-                decodificado = disposicion._decoded(fuente, puntos[:, fuente])
-                if clase == "condition":
-                    activa[:, indice] &= disposicion._satisfies(fuente, decodificado, valor)
-                else:
-                    activa[:, indice] &= activa[:, fuente] & (decodificado > valor)
-        return activa
+    def cumple(requisito, xn, xc):
+        if requisito.kind == "cat":
+            return int(xc[requisito.slot]) in requisito.allowed
+        valor = requisito.leaf.decode(float(xn[requisito.slot]))
+        if requisito.kind == "int":
+            return int(round(valor)) in requisito.allowed
+        return valor > requisito.position + 0.5
+
+    def por_coordenada(disposicion, xn, xc):
+        numericas = np.array([[all(cumple(r, xn[i], xc[i]) for r in hoja.requires) for hoja in disposicion.numeric]
+                              for i in range(len(xn))], dtype=bool).reshape(len(xn), disposicion.d_x)
+        categoricas = np.array([[all(cumple(r, xn[i], xc[i]) for r in hoja.requires)
+                                 for hoja in disposicion.categorical]
+                                for i in range(len(xn))], dtype=bool).reshape(len(xn), disposicion.d_h)
+        return numericas, categoricas
 
     condicional = Domain()
     condicional.define_categorical("modo", ["a", "b", "c"])
@@ -4495,11 +4530,14 @@ def test_f86_la_actividad_vectorizada_es_la_de_cada_dimension():
     condicional.set_condition("q", "k", [1, 3])
     generador = np.random.default_rng(0)
     for dominio in (build_full_domain(), condicional):
-        disposicion = Layout(dominio)
-        for _ in range(50):
-            puntos = disposicion.sample(8, generador)
-            puntos += generador.normal(0.0, 0.3, puntos.shape) * ~disposicion.is_categorical
-            assert (disposicion.active(puntos) == por_dimension(disposicion, puntos)).all()
+        disposicion = build_layout(dominio)
+        for _ in range(30):
+            xn = generador.random((8, disposicion.d_x))
+            xc = np.stack([generador.integers(0, hoja.absent + 1, 8) for hoja in disposicion.categorical], axis=1) \
+                if disposicion.d_h else np.zeros((8, 0), dtype=np.int64)
+            numericas, categoricas = disposicion.active(xn, xc)
+            esperadas = por_coordenada(disposicion, xn, xc)
+            assert (numericas == esperadas[0]).all() and (categoricas == esperadas[1]).all()
 
 
 # --------------------------------------------------------------------------------
@@ -4549,18 +4587,18 @@ def test_p13_donde_la_varianza_se_recorta_su_gradiente_es_cero():
     """P-13: `posterior` recorta a cero una varianza que el redondeo deja negativa, pero devolvia
     el gradiente de la varianza sin recortar, que la adquisicion dividia por 2e-12. No se ha visto
     pasar con el codigo del paquete, asi que el test fuerza el caso: con la Cholesky a la mitad, la
-    varianza sale negativa en los puntos observados."""
+    varianza sale negativa en los puntos observados. Desde el 4 dic 2026, con el proceso de GP2."""
     import numpy as np
 
-    from metagen.metaheuristics.gp.regressor import fit_regressor
+    from metagen.metaheuristics.gp.model import fit
 
     generador = np.random.default_rng(0)
     X = generador.random((8, 2))
     y = np.sin(3.0 * X).sum(axis=1)
     y = (y - y.mean()) / y.std()
-    regresor = fit_regressor(X, y, np.zeros(2, dtype=bool), deterministic=True)
-    regresor._cholesky = regresor._cholesky * 0.5
-    _, varianza, _, gradiente = regresor.posterior(X, np.arange(2))
+    proceso = fit(X, np.zeros((8, 0), dtype=np.int64), y, np.zeros(0, dtype=np.int64), True)
+    proceso.cholesky = proceso.cholesky * 0.5
+    _, varianza, _, gradiente = proceso.posterior(X, np.zeros((8, 0), dtype=np.int64), gradient=True)
     recortada = varianza == 0.0
     assert recortada.any()
     assert (gradiente[recortada] == 0.0).all()
@@ -4652,32 +4690,40 @@ def test_a15_la_busqueda_local_de_gp_mueve_un_subconjunto_de_tamano_fijo():
     """A-15: la busqueda local cambiaba un elemento cada vez; con `min_size == max_size` todo
     cambio altera el tamano y la adquisicion vale menos infinito, asi que el subconjunto salia
     solo del muestreo de Sobol. Con intercambios (un elemento sale y otro entra), la busqueda local
-    llega al subconjunto que mas puntua. La adquisicion de aqui puntua la cercania a un objetivo."""
+    mueve el subconjunto hacia el que mas puntua. La adquisicion de aqui puntua la cercania a un
+    objetivo. Desde el 4 dic 2026 la busqueda es la de GP2: un vecino al azar por paso, que se
+    acepta si mejora, y para tras tres pasos sin mejorar, asi que no llega al optimo; lo que se
+    exige es lo que el hallazgo rompia: que la propuesta mejore a todos los candidatos de los que
+    parten las busquedas locales, sin cambiar nunca el tamano."""
     import numpy as np
 
-    from metagen.metaheuristics.gp import acquisition
-    from metagen.metaheuristics.gp.encoding import Layout
-
-    class Cercania:
-        def __init__(self, disposicion, objetivo):
-            self.layout, self.objetivo = disposicion, objetivo
-            self.length_scales = np.ones(disposicion.dimension)
-
-        def values(self, puntos, active=None):
-            canonicos, _ = self.layout.canonical(puntos)
-            valores = -np.abs((canonicos >= 0.5).astype(float) - self.objetivo).sum(axis=1)
-            return np.where(self.layout.valid(canonicos), valores, -np.inf)
+    from metagen.metaheuristics.gp.acquisition import Proposer, SearchOptions
+    from metagen.metaheuristics.gp.encoding import build_layout
 
     dominio = Domain()
     dominio.define_subset("s", list(range(30)), 10, 10)
-    disposicion = Layout(dominio)
-    objetivo = np.zeros(30)
-    objetivo[:10] = 1.0
-    puntuacion = Cercania(disposicion, objetivo)
-    inicio = disposicion.sample(1, np.random.default_rng(0))[0]
-    assert puntuacion.values(inicio[None, :])[0] < 0.0
-    _, valor = acquisition._local_search(puntuacion, inicio, 1e-4)
-    assert valor == 0.0
+    disposicion = build_layout(dominio)
+    objetivo = np.zeros(30, dtype=np.int64)
+    objetivo[:10] = 1
+    tamanos = []
+
+    def cercania(xn, xc):
+        tamanos.extend((xc == 1).sum(axis=1).tolist())
+        return -np.abs(xc - objetivo).sum(axis=1).astype(float)
+
+    centro = np.zeros(30, dtype=np.int64)
+    centro[20:] = 1
+    for semilla in range(5):
+        def propositor():
+            nuevo = Proposer(disposicion, None, 0.0, (np.zeros(0), centro), None, SearchOptions(),
+                             np.random.default_rng(semilla))
+            nuevo._score = cercania
+            return nuevo
+
+        _, candidatos = propositor().candidates()  # los mismos sorteos con los que empieza propose
+        _, propuesto = propositor().propose(set())
+        assert cercania(None, propuesto[None, :])[0] > cercania(None, candidatos).max()
+    assert set(tamanos) == {10}
 
 
 # --------------------------------------------------------------------------------

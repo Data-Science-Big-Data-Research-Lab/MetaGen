@@ -14,9 +14,8 @@
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
-from metagen.metaheuristics import _renamed_modules
 from metagen.metaheuristics.base import Metaheuristic
-from metagen.metaheuristics.cvoa import CVOA, ProbabilisticCVOA, StrainProperties, cvoa_launcher
+from metagen.metaheuristics.cvoa import CVOA, ProbabilisticCVOA, StrainProperties, cvoa_launcher, tuning_strains
 from metagen.metaheuristics.gamma_schedules import GammaConfig
 from metagen.metaheuristics.genetic import GA, SSGA, GAConnector, GASolution, GAStructure
 from metagen.metaheuristics.genetic.genetic_tools import GAInteger, GAReal
@@ -34,9 +33,6 @@ from metagen.metaheuristics.tools import local_search, local_search_with_tabu, r
 from metagen.metaheuristics.import_helper import is_package_installed
 from metagen.metaheuristics.racing import Racing
 
-# The module paths of earlier releases (metagen.metaheuristics.ga, ...rs, ...) stay importable.
-_renamed_modules.install()
-
 # Memetic is exported whether or not Ray is installed: memetic_tools imports it only
 # for a distributed run (F-24).
 # What the package offers: the algorithms, and what writing one of your own takes (the base
@@ -47,7 +43,7 @@ _renamed_modules.install()
 # may move between releases. The documentation imports from nowhere else.
 __all__ = ["RandomSearch", "GA", "SSGA", "SA", "HillClimbing", "TabuSearch", "TPE", "KernelTPE", "GaussianProcessSearch",
            "Memetic",
-           "CVOA", "ProbabilisticCVOA", "StrainProperties", "cvoa_launcher",
+           "CVOA", "ProbabilisticCVOA", "StrainProperties", "cvoa_launcher", "tuning_strains",
            "TriGen", "TriGenGA", "TriGenResult", "TriclusterFitness", "trigen_report", "prism_parts",
            "Racing", "GammaConfig", "Metaheuristic", "GAConnector", "GASolution", "GAStructure", "GAInteger", "GAReal",
            "random_exploration", "local_search", "local_search_with_tabu", "solution_class"]

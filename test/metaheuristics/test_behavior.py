@@ -430,12 +430,12 @@ _TABU = ("TabuSearch accepts a worsening move by design, and on deceptive Schwef
          "the middle and the corner where the global one sits: 6 of 10 against random "
          "sampling, the same tie HillClimbing scores there. Measured over the tabu radius "
          "as well, 0.02 to 0.10 and none: the cell does not move")
-_GP = ("GaussianProcessSearch on 50 evaluations models the whole function with a smooth "
-       "process. Rastrigin oscillates faster than ten random points and forty iterations "
-       "resolve: over thirty seeds it beats random sampling in 20, one short of the "
-       "threshold, and on the ten seeds here it reads 4 of 10. Schwefel is deceptive: 12 of "
-       "30, and the Gaussian process of Optuna beats random sampling there in 20 seeds of 30 "
-       "on twice the evaluations")
+# Measured on 4 Dec 2026 with the Gaussian process of MetaGen's own (GP2): it beats random
+# sampling on Schwefel in 9 of the ten seeds here (21 of 30), so that pair left the table.
+_GP = ("GaussianProcessSearch on 50 evaluations models Rastrigin with a smooth process, and "
+       "Rastrigin oscillates faster than ten points of a Sobol sequence and forty iterations "
+       "resolve: over thirty seeds it beats random sampling in 21, on the threshold, and on "
+       "the ten seeds here it reads 6 of 10")
 _TPE = ("TPE models each variable on its own, which suits a separable bowl. Rosenbrock "
         "couples x and y along a curved valley, Rastrigin oscillates faster than the "
         "model resolves and Schwefel is deceptive: 15 iterations of an independent "
@@ -460,7 +460,7 @@ _BEATS_RANDOM = {
     **{("Griewank", n): r for n, r in (("SSGA", _SSGA),)},
     **{("Schwefel", n): r for n, r in (("SA", _SA), ("SSGA", _SSGA),
                                        ("TPE", _TPE), ("HillClimbing", _DECEPTIVE),
-                                       ("TabuSearch", _TABU), ("GaussianProcessSearch", _GP))},
+                                       ("TabuSearch", _TABU))},
     **{("Polynomial", n): r for n, r in (("SSGA", _POLYNOMIAL_SSGA),)},
 }
 

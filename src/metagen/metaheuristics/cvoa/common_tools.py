@@ -19,10 +19,11 @@ import math
 import time
 from datetime import timedelta
 from collections.abc import MutableSet
-from typing import Any, Callable, Dict, Iterable, Iterator, NamedTuple, Optional, Protocol, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Protocol, Set, Tuple
 
 from metagen.framework import Domain, Solution
 from metagen.framework.rng import get_rng
+from metagen.metaheuristics._parameters import require_integer
 
 
 # Strain Properties
@@ -141,7 +142,10 @@ class StrainProperties(NamedTuple):
     ``timeout`` of its launcher.
 
     :param strain_id: The name of the strain, used in the logs and in the reports.
-    :param pandemic_duration: Iterations the strain runs, defaults to 30.
+    :param pandemic_duration: Iterations the strain runs, defaults to 30. None sets no limit:
+        the strain runs until the budget of the pandemic is spent, so its launcher asks for
+        ``max_evaluations`` or ``timeout``, or until it goes a thousand iterations in a row
+        without a new infection, which happens when a small domain has no one left to infect.
     :param spreading_rate: The most individuals an ordinary carrier infects per iteration,
         defaults to 5.
     :param min_superspreading_rate: The fewest individuals a superspreader infects, defaults to 6.
@@ -167,7 +171,7 @@ class StrainProperties(NamedTuple):
     # p_isolation 0.5, p_re_infection 0.001), which left three iterations under social
     # distancing instead of twenty-two, so the pandemic never reached that phase.
     strain_id: str = "Strain#1"
-    pandemic_duration: int = 30
+    pandemic_duration: Optional[int] = 30
     spreading_rate: int = 5
     min_superspreading_rate: int = 6
     max_superspreading_rate: int = 15
@@ -185,6 +189,74 @@ class StrainProperties(NamedTuple):
     # How far an infection moves each variable it changes. Last, like the field
     # above, so that positional constructions keep working.
     infection_alteration_limit: Any = None
+
+
+# StrainProperties keeps the setup the paper suggests (F-28); this is another setup next to it.
+# Configuration 227 of the sweep of metagen-preproduction, with no limit on the pandemic: the
+# one that generalized to the problems left out, and what the number of strains costs, in
+# metagen-auditoria/mediciones/comparativa/INFORME.md (jobs 5590512 and 5590513).
+def tuning_strains(n: int = 2) -> List[StrainProperties]:
+    """
+    The strains of a pandemic set up to tune the hyperparameters of a model, where every
+    evaluation is expensive and the budget is of tens or hundreds of them.
+
+    Carriers infect few individuals, so the pandemic stays small and runs for many
+    iterations, and most of them travel, which lets an infection change several variables
+    at once. The strains have no limit of iterations (``pandemic_duration`` is None): the
+    budget of the launcher, ``max_evaluations`` or ``timeout``, is what stops them, and it is
+    shared by all of them. The strains are meant for :py:class:`~metagen.metaheuristics.CVOA`,
+    the class the launchers run by default.
+
+    :param n: How many strains, defaults to 2. They are alike but for their name.
+    :type n: int, optional
+    :return: The strains, for ``cvoa_launcher`` or ``distributed_cvoa_launcher``.
+    :rtype: List[StrainProperties]
+    :raises ValueError: If ``n`` is not a positive integer.
+
+    **Code example**
+
+    .. code-block:: python
+
+        from metagen.framework import Domain, Solution
+        from metagen.metaheuristics import cvoa_launcher, tuning_strains
+
+        domain = Domain()
+        domain.define_real("x", -5.0, 5.0)
+
+        def fitness_function(solution: Solution) -> float:
+            return solution["x"] ** 2
+
+        optimal_solution = cvoa_launcher(tuning_strains(), domain, fitness_function, max_evaluations=100)
+    """
+    require_integer("n", n, 1)
+    return [StrainProperties(strain_id=f"Strain#{i + 1}", pandemic_duration=None, spreading_rate=1,
+                             min_superspreading_rate=3, max_superspreading_rate=8, social_distancing=5,
+                             p_isolation=0.7023, p_travel=0.8673, p_re_infection=0.1414,
+                             p_superspreader=0.0035, p_die=0.2236)
+            for i in range(n)]
+
+
+def require_an_end(strains: Iterable[StrainProperties], max_evaluations: Optional[int],
+                   timeout: Optional[float]) -> None:
+    """
+    Check that something stops the pandemic: a strain with no ``pandemic_duration`` needs a
+    budget.
+
+    :param strains: The strains taking part in the pandemic.
+    :type strains: Iterable[StrainProperties]
+    :param max_evaluations: The most evaluations the pandemic may make, or None.
+    :type max_evaluations: int or None
+    :param timeout: The most seconds the pandemic may evaluate for, or None.
+    :type timeout: float or None
+    :raises ValueError: If a strain has no limit of iterations and the pandemic no budget.
+    """
+    if max_evaluations is not None or timeout is not None:
+        return
+    endless = [strain.strain_id for strain in strains if strain.pandemic_duration is None]
+    if endless:
+        raise ValueError(f"pandemic_duration is None in {', '.join(endless)}, so the pandemic needs a budget: "
+                         "give the launcher max_evaluations or timeout")
+
 
 # Individual state in the pandemic
 IndividualState = NamedTuple("IndividualState", [("recovered", bool), ("dead", bool), ("isolated", bool)])

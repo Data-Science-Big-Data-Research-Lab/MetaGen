@@ -15,7 +15,6 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 import heapq
-import warnings
 import math
 import threading
 from typing import Callable, List, Optional, Tuple
@@ -29,6 +28,12 @@ from metagen.metaheuristics.tools import solution_class
 from metagen.metaheuristics.cvoa.common_tools import (IndividualState, PandemicState, SolutionSet, StrainProperties,
                                                      compute_n_infected_travel_distance, infect)
 from metagen.framework.rng import get_rng
+
+#: The iterations in a row without a new infection after which a strain with no
+#: ``pandemic_duration`` is over.
+# On a continuous domain the longest run of them in 2000 evaluations was 4 (60 with
+# ProbabilisticCVOA), and on one of a hundred points 145 while there was someone to infect.
+QUIET_ITERATIONS = 1000
 
 
 class CVOA(Metaheuristic):
@@ -145,6 +150,9 @@ class CVOA(Metaheuristic):
         # the stopping condition on its own and was never cleared (F-23).
         self.iterations_without_improvement: int = 0
 
+        # Iterations in a row in which nobody new entered the population.
+        self.iterations_without_infections: int = 0
+
         # 5. Main strain sets: infected, superspreaders and deaths. There used to be a
         # fourth, infected_superspreaders, that only ever received the patient zero and
         # was never read: the superspreaders' role is played by the superspreaders set.
@@ -231,6 +239,7 @@ class CVOA(Metaheuristic):
         # 1.2. Every infected individual infects new ones, in this thread or on Ray.
         new_infected_population: SolutionSet = self.spread()
         self.after_spreading()
+        self.iterations_without_infections = 0 if new_infected_population else self.iterations_without_infections + 1
 
         # 1.3. Then, add the best individual of the strain to the next population.
         new_infected_population.add(self._best_of_strain())
@@ -407,26 +416,6 @@ class CVOA(Metaheuristic):
                 state.get_infected_again(new_infected_individual)
         return len(new_infected_population) > size
 
-    def infect_individuals(self, carrier_individual: Solution, travel_distance: int, n_infected: int) -> SolutionSet:
-        """The contagion of one carrier with the strain's own state, properties and time. Deprecated: it will be removed in version 2.0."""
-        warnings.warn("CVOA.infect_individuals is deprecated and will be removed in version 2.0; use CVOA.infect_individuals_from.", DeprecationWarning, stacklevel=2)
-        return type(self).infect_individuals_from(self.global_state, self.fitness_function, self.strain_properties,
-                                                  carrier_individual, travel_distance, n_infected, self.time)
-
-    def update_new_infected_population(self, new_infected_population: SolutionSet,
-                                       new_infected_individual: Solution) -> None:
-        """ It updates the next infected population with a new infected individual.
-
-        :param new_infected_population: The population of the next iteration.
-        :param new_infected_individual: The new infected individual that will be inserted into the netx iteration set.
-        :type new_infected_population: set of :py:class:`~metagen.framework.Solution`
-        :type new_infected_individual: :py:class:`~metagen.framework.Solution`
-
-        Deprecated: it will be removed in version 2.0.
-        """
-        warnings.warn("CVOA.update_new_infected_population is deprecated and will be removed in version 2.0; use CVOA.admit.", DeprecationWarning, stacklevel=2)
-        type(self).admit(self.global_state, self.strain_properties, new_infected_population, new_infected_individual)
-
     def update_pandemic_global_state(self) -> None:
         """
         Settle the fate of this iteration's carriers before they spread: the worst die,
@@ -475,7 +464,8 @@ class CVOA(Metaheuristic):
     def stopping_criterion(self) -> bool:
         """
         Whether the strain stops: when nobody is infected any more, when the pandemic
-        has lasted ``pandemic_duration`` steps, when the best of the strain has not
+        has lasted ``pandemic_duration`` steps or, if that is None, when it has gone a
+        thousand steps in a row without a new infection, when the best of the strain has not
         improved for ``max_iterations_without_improvement`` steps (if the strain sets
         it), or when the budget of the pandemic is spent.
 
@@ -492,7 +482,13 @@ class CVOA(Metaheuristic):
         # >=, not >: time counts the iterations done, so > ran one more than
         # pandemic_duration, against its docstring and the authors' Java, whose loop is
         # "while (epidemic && time < max_time)" from 0 (F-69).
-        second_condition: bool = self.time >= self.strain_properties.pandemic_duration
+        # None sets no limit, and the launchers then ask for a budget. The best of the strain
+        # joins every population, so the first condition never holds, and on a small discrete
+        # domain with everybody dead or recovered the strain would go on without evaluating,
+        # out of reach of max_evaluations.
+        duration = self.strain_properties.pandemic_duration
+        second_condition: bool = (self.iterations_without_infections >= QUIET_ITERATIONS if duration is None
+                                  else self.time >= duration)
 
         # Third condition: when the strain has spent too long without improving.
         # This used to be "best_strain_solution_found and self.time > 1", with a

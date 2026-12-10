@@ -15,8 +15,8 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 from contextlib import AbstractContextManager
-from copy import deepcopy
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, cast
+import warnings
 
 import numpy as np
 
@@ -24,11 +24,16 @@ from metagen.framework import Domain, Solution
 from metagen.framework.rng import get_numpy_rng
 from metagen.metaheuristics._parameters import require_integer
 from metagen.metaheuristics.base import Metaheuristic
-from metagen.metaheuristics.gp.acquisition import LogExpectedImprovement, maximize
-from metagen.metaheuristics.gp.encoding import Layout, _resolve
-from metagen.metaheuristics.gp.regressor import GaussianProcessRegressor, fit_regressor, standardize
+from metagen.metaheuristics.gp.acquisition import Proposer, SearchOptions, hamming_radius, replay_region
+from metagen.metaheuristics.gp.encoding import Layout, build_layout
+from metagen.metaheuristics.gp.model import GaussianProcess, fit, transform_values
 from metagen.metaheuristics.racing import Racing
-from metagen.metaheuristics.tools import solution_class
+from metagen.metaheuristics.tools import random_exploration, solution_class
+
+#: Past this many solutions evaluated, the process is fitted only to those near the trust region and the best ones.
+LOCAL_DATA = 300
+#: The best solutions the process always sees past ``LOCAL_DATA``.
+BEST_KEPT = 50
 
 
 def _one_blas_thread() -> AbstractContextManager:
@@ -40,15 +45,13 @@ def _one_blas_thread() -> AbstractContextManager:
     synchronizing them.
     """
     # Measured on a Mac with OpenBLAS (3 threads): 100 evaluations on a function of two variables
-    # took 59.6 s, and 1.1 s on one thread. Optuna sets OPENBLAS_NUM_THREADS for its optimizer,
-    # which OpenBLAS reads only when it is loaded. threadpoolctl is a dependency of the package
-    # since F-85: it was optional, and a run without it gave the same results between 8 and 54
-    # times slower, with no warning. Imported here so that importing the package does not pay
-    # for it (O-14).
+    # took 59.6 s, and 1.1 s on one thread. threadpoolctl is a dependency of the package since
+    # F-85: it was optional, and a run without it gave the same results between 8 and 54 times
+    # slower, with no warning. Imported here so that importing the package does not pay for it
+    # (O-14).
     from threadpoolctl import threadpool_limits
 
     return cast(AbstractContextManager, threadpool_limits(limits=1, user_api="blas"))
-
 
 
 def _evaluated(solution: Solution, fitness_function: Callable[[Solution], float]) -> Solution:
@@ -64,47 +67,60 @@ class GaussianProcessSearch(Metaheuristic):
     to evaluate and a budget of a few hundred evaluations, such as tuning the
     hyperparameters of a model.
 
-    It starts from ``population_size`` solutions drawn at random. Then, every iteration, it
-    fits a Gaussian process to every solution evaluated so far and evaluates the one solution
-    that maximizes the logarithm of the expected improvement over the best:
+    It starts from ``population_size`` solutions of a scrambled Sobol sequence. Then, every
+    iteration, it fits a Gaussian process to the solutions evaluated so far and evaluates the
+    one solution that maximizes the logarithm of the expected improvement over the best,
+    within a trust region:
 
-    - **The domain becomes a unit cube**, one dimension per number and category, groups and
-      structures included. A number with a step or an integer is searched on its grid, and on
-      a logarithmic scale if its definition says so; a category is one dimension compared by
-      whether two solutions share it; a subset is one dimension per element, in or out, and
-      only sizes its definition allows are proposed. A dynamic structure adds its length and
-      one set of dimensions per position it may hold. A conditional variable whose condition
-      does not hold, and a position past the length of a structure, take a fixed value, so
-      that two solutions that both leave it out do not differ on it.
-    - **The model** is a Matérn 5/2 kernel with one length scale per dimension, its
-      parameters fitted by maximizing the marginal likelihood, as the Gaussian process sampler
-      of Optuna does.
-    - **The next solution** comes from local searches started from the best of 2048 points of
-      a Sobol sequence, from the best solution and from points drawn among the rest by their
-      score: gradient ascent on the continuous dimensions and a search on each discrete one,
-      where a subset of a fixed size moves by swapping one of its elements for one left out.
-    - A permutation has no place in the cube: the next solution takes the one of the best
+    - **A solution becomes two blocks.** Numbers go to a unit cube, one dimension per real,
+      integer or number with a step, on a logarithmic scale if the definition says so; an
+      integer or a number with a step is searched on its grid. Categories go to a block of their
+      own, one dimension per categorical variable and one per element of a subset, in or out;
+      only sizes the definition of a subset allows are proposed. A dynamic structure adds its
+      length and one set of dimensions per position it may hold. A conditional variable whose
+      condition does not hold, and a position past the length of a structure, take a fixed
+      value, so that two solutions that both leave it out do not differ on it.
+    - **The model** mixes a Matérn 5/2 kernel on the numbers with an exponentiated overlap
+      kernel on the categories, as a learned blend of their sum and their product, with one
+      length scale per dimension. The length scales have a log-normal prior that grows with the
+      number of dimensions, and they are fitted with the noise and the blend by maximizing their
+      posterior. The values are standardized and made closer to normal by a Yeo-Johnson
+      transformation before the fit.
+    - **The trust region** is a box around the best solution of the current local run, with a
+      Hamming radius on the categories. It doubles after three improvements in a row, halves
+      after as many evaluations without one as there are dimensions, and when it becomes too
+      small the next solution is sought over the whole domain and a new local run starts there.
+      Everything about it is worked out again from the history at every iteration.
+    - **The next solution** comes from local searches started from the best of
+      ``n_preliminary_samples`` points of the region: they alternate a step of gradient ascent on
+      the numbers with a move to a random neighbor on the categories, where a subset gains,
+      loses or swaps one element.
+    - A permutation has no place in the model: the next solution takes the one of the best
       solution, moved by one swap.
 
     A run costs ``population_size + max_iterations`` evaluations. Fitting the process grows
-    with the cube of the number of solutions evaluated, so each iteration costs more than the
-    one before. Under the global distribution model an iteration fits one process to every
-    solution evaluated and proposes one solution per slice, each one with those proposed
-    before it taken as evaluated at the best value so far (a constant liar), so that they
-    differ; the slices evaluate them, and an iteration costs as many evaluations as there are
-    slices.
+    with the cube of the number of solutions it sees, so each iteration costs more than the one
+    before; past 300 solutions, while the search stays within a trust region, it sees only
+    those near it and the 50 best. Under the global distribution model an iteration fits one
+    process to the solutions evaluated and proposes one solution per slice, each one with those proposed before it taken as
+    evaluated at the best value so far (a constant liar), so that they differ; the slices
+    evaluate them, and an iteration costs as many evaluations as there are slices. The global
+    model is the one that suits this metaheuristic: under the islands model each island
+    proposes from its share of the solutions, which does not keep the order they were evaluated
+    in, so its trust region seldom shrinks or restarts.
 
     :param domain: The problem domain that defines the solution space
     :type domain: Domain
     :param fitness_function: Function to evaluate solutions
     :type fitness_function: Callable[[Solution], float]
     :param max_iterations: Iterations to run, one evaluation each, defaults to 100. With
-        ``max_evaluations`` and no value, the iterations the budget buys after the random
-        start; with ``timeout`` alone, 100
+        ``max_evaluations`` and no value, the iterations the budget buys after the start;
+        with ``timeout`` alone, 100
     :type max_iterations: int or None, optional
-    :param population_size: Random solutions evaluated to start with, defaults to 10
+    :param population_size: Solutions of the Sobol sequence evaluated to start with, defaults
+        to 10
     :type population_size: int, optional
-    :param n_preliminary_samples: Points of the Sobol sequence scored before the local
+    :param n_preliminary_samples: Points of the trust region scored before the local
         searches, defaults to 2048
     :type n_preliminary_samples: int, optional
     :param n_local_search: Local searches per iteration, defaults to 10
@@ -132,14 +148,12 @@ class GaussianProcessSearch(Metaheuristic):
         search = GaussianProcessSearch(domain, fitness_function, max_evaluations=40, seed=0)
         best_solution = search.run()
     """
-    # A port of the GPSampler of Optuna 5.1.0 (optuna/samplers/_gp/sampler.py, MIT License,
-    # Copyright (c) 2018 Preferred Networks, Inc.; its license is in __init__.py) to NumPy
-    # and SciPy, without PyTorch: same
-    # kernel, priors, standardization, acquisition and optimizer of the acquisition, checked
-    # against it on the same data (metagen-auditoria/mediciones/comparativa). It fits from every
-    # kernel parameter at one each iteration, where Optuna starts from the previous fit: that
-    # previous fit would be state written in iterate(), which Ray runs on a copy (F-40).
-    # Not ported: constraints, several objectives and trials running in parallel.
+    # MetaGen's own Gaussian process, written from the papers it cites with no code from Optuna,
+    # whose translation it replaces (decision D1 of metagen-auditoria/mediciones/gp2/SPEC.md,
+    # 4 Dec 2026). The configuration is candidate A of the second round of measurements
+    # (INFORME.md, section 10): noise floor 1e-6, one start of the fit, prior scaled with the
+    # dimensions. The trust region is replayed from the history at every iteration rather than
+    # kept on self, and the encoding of each solution is a cache, not state (F-40).
 
     default_max_iterations = 100
 
@@ -165,10 +179,10 @@ class GaussianProcessSearch(Metaheuristic):
         self.n_preliminary_samples = n_preliminary_samples
         self.n_local_search = n_local_search
         self.deterministic_objective = bool(deterministic_objective)
-        self.layout = Layout(domain)
-        # The point of each solution evaluated, read once: a cache and not state, keyed by
-        # identity with the solution to tell a reused id apart, as KernelTPE keeps its parts.
-        self._points: Dict[int, Tuple[Solution, np.ndarray]] = {}
+        # The layout of the domain and the encoding of each solution evaluated, by identity with
+        # the solution to tell a reused id apart: a cache, not state. "_points" is one of the
+        # names a checkpoint and the description of a run leave out (F-84).
+        self._points: Dict[str, Any] = {}
 
     def _reset_run_state(self) -> None:
         super()._reset_run_state()
@@ -179,18 +193,73 @@ class GaussianProcessSearch(Metaheuristic):
         worker._points = {}
         return worker
 
-    def _point(self, solution: Solution) -> np.ndarray:
-        points = self.__dict__.setdefault("_points", {})
-        entry = points.get(id(solution))
-        if entry is None or entry[0] is not solution:
-            entry = (solution, self.layout.encode(solution))
-            points[id(solution)] = entry
-        return entry[1]
+    def _cache(self) -> Dict[str, Any]:
+        cache = self.__dict__.setdefault("_points", {})
+        if "layout" not in cache:
+            cache["layout"] = build_layout(self.domain)
+            cache["codes"] = {}
+        return cast(Dict[str, Any], cache)
+
+    @property
+    def layout(self) -> Layout:
+        """How the solutions of the domain map to the two blocks of the model."""
+        return cast(Layout, self._cache()["layout"])
+
+    def _encoded(self, solutions: Sequence[Solution]) -> Tuple[np.ndarray, np.ndarray]:
+        """The numeric coordinates (n, d_x) and categorical codes (n, d_h) of some solutions."""
+        cache = self._cache()
+        layout: Layout = cache["layout"]
+        codes: Dict[int, Tuple[Solution, np.ndarray, np.ndarray]] = cache["codes"]
+        rows_n, rows_c = [], []
+        for solution in solutions:
+            entry = codes.get(id(solution))
+            if entry is None or entry[0] is not solution:
+                xn, xc = layout.encode(solution)
+                entry = (solution, xn, xc)
+                codes[id(solution)] = entry
+            rows_n.append(entry[1])
+            rows_c.append(entry[2])
+        return (np.array(rows_n).reshape(len(solutions), layout.d_x),
+                np.array(rows_c, dtype=np.int64).reshape(len(solutions), layout.d_h))
+
+    def initialize(self, num_solutions: int = 10) -> Tuple[List[Solution], Solution]:
+        """
+        Evaluate ``num_solutions`` points of a scrambled Sobol sequence over the two blocks.
+
+        :param num_solutions: How many solutions to evaluate.
+        :type num_solutions: int
+        :return: The solutions and the best of them.
+        :rtype: Tuple[List[Solution], Solution]
+        """
+        from scipy.stats import qmc
+
+        layout = self.layout
+        rng = get_numpy_rng()
+        dimensions = layout.d_x + layout.d_h
+        if dimensions == 0:
+            return random_exploration(self.domain, self.fitness_function, num_solutions)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # a number of points that is not a power of two
+            unit = qmc.Sobol(dimensions, scramble=True, seed=int(rng.integers(0, 2 ** 31 - 1))).random(num_solutions)
+        xn = unit[:, :layout.d_x]
+        xc = np.zeros((num_solutions, layout.d_h), dtype=np.int64)
+        for j, leaf in enumerate(layout.categorical):
+            xc[:, j] = np.minimum((unit[:, layout.d_x + j] * len(leaf.categories)).astype(np.int64),
+                                  len(leaf.categories) - 1)
+        xn, xc = layout.canonical(xn, xc, rng)
+        population = []
+        for i in range(num_solutions):
+            template = solution_class(self.domain)(self.domain) if layout.has_permutations else None
+            solution = layout.decode(xn[i], xc[i], template=template, rng=rng)
+            solution.evaluate(self.fitness_function)
+            population.append(solution)
+        return population, min(population, key=Solution.get_fitness)
 
     def iterate(self, solutions: List[Solution]) -> Tuple[List[Solution], Solution]:
         """
-        Fit a Gaussian process to every solution evaluated so far, evaluate the solution that
-        maximizes the logarithm of the expected improvement and add it to them.
+        Fit a Gaussian process to the solutions evaluated so far, evaluate the solution that
+        maximizes the logarithm of the expected improvement within the trust region and add it
+        to them.
         """
         history = list(solutions)
         with _one_blas_thread():
@@ -223,39 +292,63 @@ class GaussianProcessSearch(Metaheuristic):
         :return: The solutions, in the order they were proposed.
         :rtype: List[Solution]
         """
-        # A batch for the global distribution model (A-14): every slice fitted a process to its
-        # share of the history, with the best of that share as its threshold. The pending
-        # solutions take the best value seen, the constant liar of Ginsbourger et al. (2010);
-        # the kernel is not fitted again for them, only the posterior is worked out. With one
-        # solution this is the sequential proposal, draw for draw.
-        points = np.array([self._point(solution) for solution in history]).reshape(len(history),
-                                                                                    self.layout.dimension)
-        # Everything minimizes in MetaGen; the process maximizes, as Optuna's does.
-        values = standardize(-np.array([solution.get_fitness() for solution in history], dtype=float))
-        regressor = fit_regressor(points, values, self.layout.is_categorical, self.deterministic_objective)
-        best = int(np.argmax(values))
-        incumbent = history[int(np.argmin([solution.get_fitness() for solution in history]))]
-        solution_type = solution_class(self.domain)
+        # The constant liar is CL-min of Ginsbourger et al. (2010): the pending solutions take the
+        # best transformed value the process saw, and the kernel is not fitted again for them,
+        # only its posterior is worked out. The trust region is that of the history for the whole
+        # batch. With one solution this is the sequential proposal, draw for draw.
+        layout = self.layout
+        rng = get_numpy_rng()
+        xn, xc = self._encoded(history)
+        fitness = np.array([solution.get_fitness() for solution in history], dtype=float)
+        y = transform_values(fitness)
+        dimensions = max(layout.d_x + layout.d_h, 1)
+        start = min(self.population_size, len(history))
+        region = replay_region(fitness.tolist(), start, dimensions)
+        global_best = int(np.argmin(y))
+        if layout.d_x + layout.d_h == 0:
+            # Nothing to model, only permutations: each proposal is that of the best solution moved by one swap.
+            return [layout.decode(xn[global_best], xc[global_best], template=history[global_best], rng=rng)
+                    for _ in range(count)]
+        center: int
+        length: Optional[float]
+        if region.restart:
+            center, length = global_best, None
+        else:
+            center, length = region.center, region.length
+        chosen = self._data(xn, xc, y, center, length, layout)
+        model = fit(xn[chosen], xc[chosen], y[chosen], layout.cardinalities, self.deterministic_objective)
+        best_value = float(y[chosen].min())
+        options = SearchOptions(n_candidates=self.n_preliminary_samples, n_local_search=self.n_local_search)
+        evaluated = {Layout.key(xn[i], xc[i]) for i in range(len(history))}
         candidates = []
         for number in range(count):
-            acquisition = LogExpectedImprovement(regressor, self.layout, float(values[best]))
-            point = maximize(acquisition, points[best:best + 1], get_numpy_rng(),
-                             n_preliminary_samples=self.n_preliminary_samples, n_local_search=self.n_local_search)
-            candidate = self.layout.decode(point, solution_type(self.domain, connector=self.domain.get_connector()))
-            for path, _ in self.layout.permutations:
-                if not candidate.is_active(cast(str, path[0])):
-                    continue
-                permutation, chosen = _resolve(candidate, path), _resolve(incumbent, path)
-                if permutation is not None and chosen is not None:
-                    permutation.set(deepcopy(chosen.get()))
-                    permutation.mutate(alteration_limit=1)
-            candidates.append(candidate)
+            proposer = Proposer(layout, model, best_value, (xn[center], xc[center]), length, options, rng)
+            point_n, point_c = proposer.propose(evaluated)
+            candidates.append(layout.decode(point_n, point_c, template=history[global_best], rng=rng))
             if number + 1 < count:
-                regressor = GaussianProcessRegressor(
-                    np.vstack([regressor.X, point]), np.append(regressor.y, values[best]), regressor.is_categorical,
-                    regressor.inverse_squared_lengthscales, regressor.kernel_scale, regressor.noise_var)
-                regressor._cache()
+                evaluated.add(Layout.key(point_n, point_c))
+                model = GaussianProcess(np.vstack([model.xn, point_n[None, :]]), np.vstack([model.xc, point_c[None, :]]),
+                                        np.append(model.y, best_value), model.cardinalities, model.h)
         return candidates
+
+    def _data(self, xn: np.ndarray, xc: np.ndarray, y: np.ndarray, center: int, length: Optional[float],
+              layout: Layout) -> np.ndarray:
+        """
+        The solutions the process is fitted to: all of them up to ``LOCAL_DATA``; past it, those
+        within a box of twice the side of the region (equal sides, before the length scales are
+        known) and twice its Hamming radius, and the ``BEST_KEPT`` best.
+        """
+        n = len(y)
+        if n <= LOCAL_DATA or length is None:
+            return np.arange(n)
+        near = np.ones(n, dtype=bool)
+        if layout.d_x:
+            near &= (np.abs(xn - xn[center]) <= length).all(1)
+        if layout.d_h:
+            near &= (xc != xc[center]).sum(1) <= 2 * hamming_radius(length, layout.d_h)
+        best = np.argsort(y, kind="stable")[:BEST_KEPT]
+        near[best] = True
+        return np.nonzero(near)[0]
 
     def _launch_distributed_method(self, method: Callable) -> Tuple[List[Solution], Solution]:
         """

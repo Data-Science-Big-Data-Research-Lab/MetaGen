@@ -14,13 +14,13 @@
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
-from .common_tools import StrainProperties
+from .common_tools import StrainProperties, tuning_strains
 from .probabilistic_cvoa import ProbabilisticCVOA
 from .cvoa import CVOA
 from .local_launcher import cvoa_launcher
 from metagen.metaheuristics.import_helper import is_package_installed
 
-__all__ = ["CVOA", "ProbabilisticCVOA", "StrainProperties", "cvoa_launcher"]
+__all__ = ["CVOA", "ProbabilisticCVOA", "StrainProperties", "cvoa_launcher", "tuning_strains"]
 if is_package_installed("ray"):
     __all__ += ["distributed_cvoa_launcher"]
 

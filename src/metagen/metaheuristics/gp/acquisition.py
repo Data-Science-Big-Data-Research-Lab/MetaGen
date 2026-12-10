@@ -14,326 +14,364 @@
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
+# The acquisition of :class:`GaussianProcessSearch` and its optimization: the logarithm of the expected improvement
+# (Ament et al., 2023), the trust region (Eriksson et al., 2019; Wan et al., 2021) and the interleaved local search
+# (Wan et al., 2021, sec. 3.2).
+from __future__ import annotations
+
 import math
+import sys
 import warnings
-from typing import List, Optional, Tuple
+from dataclasses import dataclass
+from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
-from scipy.optimize import fmin_l_bfgs_b, minimize_scalar
-from scipy.special import erfc, erfcx, log_ndtr
+from scipy.optimize import minimize
+from scipy.special import erfcx, log_ndtr, ndtr
+from scipy.stats import qmc
 
-from metagen.metaheuristics.gp.encoding import Layout, Slot
-from metagen.metaheuristics.gp.regressor import GaussianProcessRegressor
+from metagen.metaheuristics.gp.encoding import CategoricalMove, Layout
+from metagen.metaheuristics.gp.model import GaussianProcess
 
-# The logarithm of the expected improvement and how it is maximized over a mixed space follow
-# optuna/_gp/acqf.py and optuna/_gp/optim_mixed.py of Optuna 5.1.0 (MIT License, Copyright (c)
-# 2018 Preferred Networks, Inc.; its license is in __init__.py): 2048 points of a
-# scrambled Sobol sequence, the best of them,
-# the best observed point and others picked by roulette as the starts of a local search that
-# alternates L-BFGS-B on the continuous dimensions, scaled by their length scales, with a search
-# on each discrete dimension, exhaustive up to 16 values or for a category and a line search
-# beyond. The gradient Optuna takes from PyTorch is written by hand, and differs from it in one
-# place: far below the best (z < -25) the gradient of Optuna's standard_logei comes out NaN from
-# PyTorch and its gradient ascent does not move, while here it is the true one. A start that low
-# is all but never drawn (the roulette weighs by the acquisition); from every other start the
-# local search ends where Optuna's does (test_gaussian_process.py).
-
-_SQRT_HALF = math.sqrt(0.5)
-_INV_SQRT_2PI = 1.0 / math.sqrt(2.0 * math.pi)
-_SQRT_HALF_PI = math.sqrt(0.5 * math.pi)
-_LOG_SQRT_2PI = math.log(math.sqrt(2.0 * math.pi))
-#: Up to how many values a discrete dimension is searched value by value.
-_EXHAUSTIVE = 16
-_STABILIZING_NOISE = 1e-12
+_C1 = 0.5 * math.log(2.0 * math.pi)
+_C2 = 0.5 * math.log(math.pi / 2.0)
+# The machine epsilon of a float from the standard library, not from NumPy: the documentation imports this module with
+# NumPy mocked.
+_TINY_Z = -1.0 / math.sqrt(sys.float_info.epsilon)
 
 
-def standard_log_ei(z: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """
-    ``log E[max(0, x + z)]`` for a standard normal ``x``, stable for very negative ``z`` (Eq. 9
-    of Ament et al., 2023, https://arxiv.org/abs/2310.20708), and its derivative, ``Phi(z) / ei(z)``.
-    """
+# ---------------------------------------------------------------- logEI
+
+def _log1mexp(x: np.ndarray) -> np.ndarray:
+    """log(1 − exp(x)) for x < 0, accurate on both sides of −ln 2."""
+    return np.where(x > -math.log(2.0), np.log(-np.expm1(x)), np.log1p(-np.exp(x)))
+
+
+def log_h(z: np.ndarray) -> np.ndarray:
+    """log(φ(z) + z Φ(z)), by the three branches of Ament et al. (2023, eq. 9)."""
     z = np.asarray(z, dtype=float)
-    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-        half = 0.5 * z
-        value = np.log(half * erfc(-_SQRT_HALF * z) + np.exp(-half * z) * _INV_SQRT_2PI)
-        small = z < -25
-        if small.any():
-            zs = z[small]
-            value[small] = (-0.5 * zs * zs - _LOG_SQRT_2PI
-                            + np.log1p(_SQRT_HALF_PI * zs * erfcx(-_SQRT_HALF * zs)))
-        derivative = np.exp(log_ndtr(z) - value)
-    return value, derivative
+    out = np.empty_like(z)
+    upper = z > -1.0
+    zu = z[upper]
+    out[upper] = np.log(np.exp(-0.5 * zu * zu - _C1) + zu * ndtr(zu))
+    middle = (~upper) & (z > _TINY_Z)
+    zm = z[middle]
+    out[middle] = -0.5 * zm * zm - _C1 + _log1mexp(np.log(erfcx(-zm / math.sqrt(2.0)) * np.abs(zm)) + _C2)
+    lower = z <= _TINY_Z
+    zl = z[lower]
+    out[lower] = -0.5 * zl * zl - _C1 - 2.0 * np.log(np.abs(zl))
+    return out
 
 
-class LogExpectedImprovement:
-    """
-    The logarithm of the expected improvement of a regressor over a threshold, on points of a
-    layout: a point is set canonical before it is scored, and one whose subsets have a size its
-    definition does not allow scores minus infinity.
-    """
+def log_ei(model: GaussianProcess, best: float, xn: np.ndarray, xc: np.ndarray, gradient: bool = False,
+           active: Optional[np.ndarray] = None) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """logEI below ``best`` (the process models values to minimize) at points, and its gradient on the numeric
+    coordinates. Where the variance is zero the value is −inf and the gradient zero."""
+    mean, variance, mean_gradient, variance_gradient = model.posterior(xn, xc, gradient=gradient, active=active)
+    sd = np.sqrt(variance)
+    positive = sd > 1e-12
+    value = np.full(mean.shape, -np.inf)
+    z = np.zeros_like(mean)
+    z[positive] = (best - mean[positive]) / sd[positive]
+    lh = np.zeros_like(mean)
+    lh[positive] = log_h(z[positive])
+    value[positive] = np.log(sd[positive]) + lh[positive]
+    if not gradient or mean_gradient is None or variance_gradient is None:
+        return value, None
+    # d log h / d z = Φ(z) / h(z); z = (best − μ) / σ; σ' = var' / (2σ).
+    ratio = np.zeros_like(mean)
+    ratio[positive] = np.exp(log_ndtr(z[positive]) - lh[positive])
+    safe_sd = np.where(positive, sd, 1.0)
+    sd_gradient = variance_gradient / (2.0 * safe_sd[:, None])
+    grad = sd_gradient / safe_sd[:, None] + ratio[:, None] * (-mean_gradient - z[:, None] * sd_gradient) / safe_sd[:, None]
+    grad[~positive] = 0.0
+    return value, grad
 
-    def __init__(self, regressor: GaussianProcessRegressor, layout: Layout, threshold: float) -> None:
-        self.regressor = regressor
-        self.layout = layout
-        self.threshold = threshold
-        self.length_scales = regressor.length_scales
 
-    def values(self, points: np.ndarray, active: Optional[np.ndarray] = None) -> np.ndarray:
-        """
-        The score of each point. ``active``, the active dimensions shared by every point, can be
-        given when the points differ only in dimensions that do not decide them.
-        """
-        return self._evaluate(points, None, active)[0]
+# ---------------------------------------------------------------- trust region
 
-    def values_and_gradients(self, points: np.ndarray, dimensions: np.ndarray,
-                             active: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        The score of each point and its gradient on the given dimensions, zero on a dimension the point leaves
-        out. ``active`` is as in :py:meth:`values`.
+L_INIT, L_MIN, L_MAX = 0.8, 2.0 ** -7, 1.6
+TAU_SUCCESS = 3
 
-        :param points: The points to score, one per row.
-        :type points: np.ndarray
-        :param dimensions: The indices of the dimensions to differentiate on.
-        :type dimensions: np.ndarray
-        :param active: The active dimensions shared by every point, or None to work them out per point.
-        :type active: Optional[np.ndarray]
-        :return: The scores, one per point, and the gradients, one row per point and a column per dimension.
-        :rtype: Tuple[np.ndarray, np.ndarray]
-        """
-        values, gradients = self._evaluate(points, dimensions, active)
-        assert gradients is not None
-        return values, gradients
 
-    def _evaluate(self, points: np.ndarray, dimensions: Optional[np.ndarray], active: Optional[np.ndarray]) \
-            -> Tuple[np.ndarray, Optional[np.ndarray]]:
-        if active is None:
-            canonical, active = self.layout.canonical(points)
+@dataclass
+class Region:
+    """The state of the trust region at an iteration, deduced from the history."""
+    length: float
+    center: int          # index in the history of the local best (the best since the last restart)
+    restart: bool        # this iteration proposes over the whole domain
+    restarts: int
+
+
+def replay_region(fitness: Sequence[float], start: int, dimensions: int) -> Region:
+    """The trust region after the evaluations ``fitness`` (in order), the first ``start`` of which are the initial
+    design. Successes and failures as in TuRBO (Eriksson et al., 2019, sec. 2 and app. D), counted per evaluation:
+    ``τ_succ = 3``, ``τ_fail = D``; on a restart the next proposal is global and the region starts again around what
+    it finds."""
+    # TuRBO counts per batch of q proposals, with τ_fail = ⌈D/q⌉ failed batches. The history is a flat list that does
+    # not keep where a batch of the global distribution model starts and ends, so the count goes per evaluation: D
+    # evaluations without improvement are about ⌈D/q⌉ failed batches of q (decision of 9 Dec 2026,
+    # metagen-auditoria/mediciones/gp2/SPEC.md, section 4.8).
+    tau_fail = max(1, dimensions)
+    values = [v if math.isfinite(v) else math.inf for v in fitness]
+    center = int(np.argmin(values[:start])) if start > 0 else 0
+    length, successes, failures, restarts = L_INIT, 0, 0, 0
+    pending_restart = False
+    for i in range(start, len(values)):
+        if pending_restart:
+            # The global proposal opens a new local run: the region is centred on it.
+            pending_restart = False
+            center, length, successes, failures = i, L_INIT, 0, 0
+            continue
+        if values[i] < values[center]:
+            center = i
+            successes, failures = successes + 1, 0
         else:
-            active = np.broadcast_to(active, points.shape)
-            canonical = np.where(active, points, self.layout.neutral)
-        mean, variance, mean_gradient, variance_gradient = self.regressor.posterior(canonical, dimensions)
-        variance = variance + _STABILIZING_NOISE
-        sigma = np.sqrt(variance)
-        z = (mean - self.threshold) / sigma
-        log_ei, derivative = standard_log_ei(z)
-        values = log_ei + np.log(sigma)
-        valid = self.layout.valid(canonical)
-        values = np.where(valid, values, -np.inf)
-        if dimensions is None:
-            return values, None
-        assert mean_gradient is not None and variance_gradient is not None
-        # z = (mean - f0) / sigma; d log sigma = d var / (2 var).
-        dz = mean_gradient / sigma[:, None] - (z / (2.0 * variance))[:, None] * variance_gradient
-        gradients = derivative[:, None] * dz + variance_gradient / (2.0 * variance)[:, None]
-        # A dimension the point leaves out does not move its score.
-        gradients = np.where(active[:, dimensions], gradients, 0.0)
-        return values, gradients
+            successes, failures = 0, failures + 1
+        if successes >= TAU_SUCCESS:
+            length, successes = min(2.0 * length, L_MAX), 0
+        elif failures >= tau_fail:
+            length, failures = length / 2.0, 0
+            if length < L_MIN:
+                pending_restart = True
+                restarts += 1
+    return Region(length=length, center=center, restart=pending_restart, restarts=restarts)
 
 
-def _gradient_ascent(acquisition: LogExpectedImprovement, point: np.ndarray, value: float,
-                     continuous: np.ndarray, tol: float, active: Optional[np.ndarray] = None) \
-        -> Tuple[np.ndarray, float, bool]:
-    """L-BFGS-B on the continuous dimensions, each divided by its length scale."""
-    if len(continuous) == 0:
-        return point, value, False
-    scales = acquisition.length_scales[continuous]
-
-    def negative(scaled: np.ndarray) -> Tuple[float, np.ndarray]:
-        candidate = point.copy()
-        candidate[continuous] = scaled * scales
-        values, gradients = acquisition.values_and_gradients(candidate[None, :], continuous, active)
-        if not np.isfinite(values[0]):
-            return 1e300, np.zeros_like(scaled)
-        return -float(values[0]), -gradients[0] * scales
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)
-        scaled, negative_value, info = fmin_l_bfgs_b(negative, point[continuous] / scales,
-                                                     bounds=[(0.0, 1.0 / s) for s in scales], m=10, factr=1e7,
-                                                     pgtol=math.sqrt(tol), maxfun=15000, maxiter=200, maxls=20)
-    if -negative_value > value and info["nit"] > 0:
-        updated = point.copy()
-        updated[continuous] = scaled * scales
-        return updated, -float(negative_value), True
-    return point, value, False
+def region_bounds(center: np.ndarray, length: float, numeric_lengths: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """The box of the region on the numeric block: side ``ℓ_i L / (Π ℓ_j)^(1/d)`` around the centre, in the cube."""
+    if center.size == 0:
+        return center.copy(), center.copy()
+    weights = numeric_lengths / math.exp(np.log(numeric_lengths).mean())
+    half = weights * length / 2.0
+    return np.clip(center - half, 0.0, 1.0), np.clip(center + half, 0.0, 1.0)
 
 
-def _exhaustive_search(acquisition: LogExpectedImprovement, point: np.ndarray, value: float, dimension: int,
-                       choices: np.ndarray, active: Optional[np.ndarray] = None) -> Tuple[np.ndarray, float, bool]:
-    if len(choices) == 1:
-        return point, value, False
-    others = choices[choices != point[dimension]]
-    candidates = np.repeat(point[None, :], len(others), axis=0)
-    candidates[:, dimension] = others
-    values = acquisition.values(candidates, active)
-    best = int(np.argmax(values))
-    if values[best] > value:
-        return candidates[best], float(values[best]), True
-    return point, value, False
+def hamming_radius(length: float, d_h: int) -> int:
+    """The radius of the region on the categorical block, ``round(d_h L)`` within ``[1, d_h]``."""
+    return int(min(max(round(d_h * length), 1), d_h)) if d_h else 0
 
 
-def _line_search(acquisition: LogExpectedImprovement, point: np.ndarray, value: float, dimension: int,
-                 slot: Slot, xtol: float, active: Optional[np.ndarray] = None) -> Tuple[np.ndarray, float, bool]:
-    """Brent's method on the acquisition interpolated between the values of the grid of a discrete dimension."""
-    size = slot.size
-    if size == 1:
-        return point, value, False
+# ---------------------------------------------------------------- optimization
 
-    def at(i: int) -> float:
-        return float(slot.at(np.array([i]))[0])
-
-    current = slot.nearest(point[dimension])
-    cache = {current: -value}
-    probe = point.copy()
-    first, last = at(0), at(size - 1)
-
-    def negative_at(i: int) -> float:
-        if i not in cache:
-            probe[dimension] = at(i)
-            cache[i] = -float(acquisition.values(probe[None, :], active)[0])
-        return cache[i]
-
-    def interpolated(x: float) -> float:
-        if x < first or x > last:
-            return math.inf
-        i = slot.nearest(x)
-        left, right = (i, i + 1) if at(i) <= x else (i - 1, i)
-        left, right = (left, right) if right < size else (size - 2, size - 1)
-        left, right = (left, right) if left >= 0 else (0, 1)
-        weight = (at(right) - x) / (at(right) - at(left))
-        return weight * negative_at(left) + (1.0 - weight) * negative_at(right)
-
-    eps = 1e-12
-    result = minimize_scalar(interpolated, bracket=(first - eps, at(current), last + eps), method="brent", tol=xtol)
-    best = slot.nearest(float(result.x))
-    best_value = -negative_at(best)
-    if best != current and best_value > value:
-        updated = point.copy()
-        updated[dimension] = at(best)
-        return updated, best_value, True
-    return point, value, False
+@dataclass
+class SearchOptions:
+    """How hard the acquisition is optimized."""
+    n_candidates: int = 2048     # points scored before the local searches
+    n_local_search: int = 10     # local searches, from the best of them
+    max_steps: int = 100         # steps of a local search at most
+    numeric_iterations: int = 20  # iterations of L-BFGS-B in a numeric step
 
 
-def _swap_search(acquisition: LogExpectedImprovement, point: np.ndarray, value: float, elements: np.ndarray,
-                 active: np.ndarray) -> Tuple[np.ndarray, float, bool]:
-    """
-    Every swap of an element of a subset for one left out of it, which keeps its size, scored at
-    once: the best one if it improves on the point.
-    """
-    # A subset of a fixed size could not move by changing one element: any such change leaves
-    # its size and scores minus infinity, so the subset came only from the Sobol sample (A-15).
-    # Optuna has no subsets; the swaps follow the exhaustive search of a category.
-    if not active[elements[0]]:
-        return point, value, False
-    inside = elements[point[elements] >= 0.5]
-    outside = elements[point[elements] < 0.5]
-    if len(inside) == 0 or len(outside) == 0:
-        return point, value, False
-    leaving, entering = (pair.ravel() for pair in np.meshgrid(inside, outside, indexing="ij"))
-    candidates = np.repeat(point[None, :], len(leaving), axis=0)
-    rows = np.arange(len(leaving))
-    candidates[rows, leaving] = 0.0
-    candidates[rows, entering] = 1.0
-    values = acquisition.values(candidates, active)
-    best = int(np.argmax(values))
-    if values[best] > value:
-        return candidates[best], float(values[best]), True
-    return point, value, False
+class Proposer:
+    """Finds the point that maximizes logEI within the region."""
 
+    def __init__(self, layout: Layout, model: GaussianProcess, best_value: float, center: Tuple[np.ndarray, np.ndarray],
+                 length: Optional[float], options: SearchOptions, rng: np.random.Generator) -> None:
+        self.layout = layout
+        self.model = model
+        self.best_value = best_value
+        self.center_n, self.center_c = center
+        self.options = options
+        self.rng = rng
+        d_x, d_h = layout.d_x, layout.d_h
+        if length is None:  # no region: the whole domain
+            self.low, self.high = np.zeros(d_x), np.ones(d_x)
+            self.radius = d_h
+        else:
+            self.low, self.high = region_bounds(self.center_n, length, model.h.numeric_lengths)
+            self.radius = hamming_radius(length, d_h)
 
-def _local_search(acquisition: LogExpectedImprovement, start: np.ndarray, tol: float,
-                  max_iterations: int = 100) -> Tuple[np.ndarray, float]:
-    """
-    From one start, alternate the continuous dimensions, the discrete ones and the swaps of the
-    subsets of a fixed size until none of them moves.
-    """
-    layout = acquisition.layout
-    continuous = layout.continuous
-    # The elements of a subset of a fixed size move by swaps, not one by one.
-    swapped = [np.array(subset.slots, dtype=int) for subset in layout.subsets
-               if subset.min_size == subset.max_size]
-    in_swaps = {int(slot) for elements in swapped for slot in elements}
-    discrete = [int(i) for i in layout.discrete if int(i) not in in_swaps]
-    slots = [layout.slots[i] for i in discrete]
-    # Searched value by value: a category, or a grid of at most _EXHAUSTIVE values, whose values
-    # are listed; any other grid by a line search through it, never built. The smallest gap
-    # between two neighbors of the grid, at one of its ends on a logarithmic scale, sets when
-    # the line search stops.
-    exhaustive = [slot.categorical or slot.size <= _EXHAUSTIVE for slot in slots]
-    choices = [slot.choices() if whole else np.empty(0) for slot, whole in zip(slots, exhaustive)]
-    xtols = [math.inf if slot.size < 2 else
-             min(float(slot.at(np.array([1]))[0] - slot.at(np.array([0]))[0]),
-                 float(slot.at(np.array([slot.size - 1]))[0] - slot.at(np.array([slot.size - 2]))[0])) / 4.0
-             for slot in slots]
-    # Which dimensions of the point are active depends only on the dimensions that decide them:
-    # a move along any other one keeps them, and they are worked out again only when one of those
-    # moves. Working them out at every score was most of the time of a search on a domain with
-    # structures (F-86).
-    sources = layout.requirement_sources
-    continuous_decides = any(int(i) in sources for i in continuous)
-    point = start.copy()
-    value = float(acquisition.values(point[None, :])[0])
-    fixed = layout.active(point[None, :])[0]
-    continuous_kind = -1
-    last_changed = continuous_kind
-    for _ in range(max_iterations):
-        point, value, updated = _gradient_ascent(acquisition, point, value, continuous, tol,
-                                                 None if continuous_decides else fixed)
-        if updated:
-            last_changed = continuous_kind
-            if continuous_decides:
-                fixed = layout.active(point[None, :])[0]
-        for dimension, slot, whole, values, xtol in zip(discrete, slots, exhaustive, choices, xtols):
-            if last_changed == dimension:
-                return point, value
-            decides = dimension in sources
-            if whole:
-                point, value, updated = _exhaustive_search(acquisition, point, value, dimension, values,
-                                                           None if decides else fixed)
-            else:
-                point, value, updated = _line_search(acquisition, point, value, dimension, slot, xtol,
-                                                     None if decides else fixed)
-            if updated:
-                last_changed = dimension
-                if decides:
-                    fixed = layout.active(point[None, :])[0]
-        for number, elements in enumerate(swapped):
-            # The elements of a subset decide no other dimension, so the active ones stay. One
-            # swap is not the best of its subset as the exhaustive search of a dimension is: the
-            # swaps go on while one improves, and each improves, so they end.
-            kind = -2 - number
-            if last_changed == kind:
-                return point, value
-            updated = True
-            while updated:
-                point, value, updated = _swap_search(acquisition, point, value, elements, fixed)
-                if updated:
-                    last_changed = kind
-        if last_changed == continuous_kind:
-            return point, value
-    return point, value
+    # -------------------------------------------------- candidates
 
+    def _perturb_categorical(self, count: int) -> np.ndarray:
+        """Codes within the Hamming ball: each categorical variable changes with probability min(1, 20/d), at most
+        ``radius`` coordinates in all."""
+        codes = np.repeat(self.center_c[None, :], count, axis=0)
+        moves = self.layout.moves
+        if not moves:
+            return codes
+        probability = min(1.0, 20.0 / len(moves))
+        for row in range(count):
+            budget = self.radius
+            chosen = np.nonzero(self.rng.random(len(moves)) < probability)[0]
+            self.rng.shuffle(chosen)
+            for index in chosen:
+                if budget <= 0:
+                    break
+                budget -= self._apply_move(codes[row], moves[index], budget)
+        return codes
 
-def maximize(acquisition: LogExpectedImprovement, warm_starts: np.ndarray, rng: np.random.Generator,
-             n_preliminary_samples: int = 2048, n_local_search: int = 10, tol: float = 1e-4) -> np.ndarray:
-    """
-    The point that maximizes the acquisition: local searches from the best of
-    ``n_preliminary_samples`` points, the warm starts (the best observed points) and others
-    drawn by roulette from the preliminary samples, ``n_local_search`` starts in all.
-    """
-    samples = acquisition.layout.sample(n_preliminary_samples, rng)
-    values = acquisition.values(samples)
-    best = int(np.argmax(values))
-    finite = np.isfinite(values)
-    weights = np.where(finite, np.exp(np.where(finite, values - values[best], 0.0)), 0.0)
-    weights[best] = 0.0
-    total = weights.sum()
-    weights = weights / total if total > 0 else weights
-    extra = min(n_local_search - len(warm_starts) - 1, int(np.count_nonzero(weights > 0.0)))
-    chosen: List[int] = [best]
-    if extra > 0:
-        chosen += list(rng.choice(len(samples), size=extra, replace=False, p=weights))
-    starts = np.vstack([samples[chosen], warm_starts]) if len(warm_starts) else samples[chosen]
-    results = [_local_search(acquisition, start, tol) for start in starts]
-    point, _ = max(results, key=lambda result: result[1])
-    return acquisition.layout.canonical(point[None, :])[0][0]
+    def _apply_move(self, codes: np.ndarray, move: CategoricalMove, budget: int) -> int:
+        """Change one categorical variable or subset of ``codes`` in place; the Hamming distance it adds."""
+        if move.kind == "cat":
+            slot = move.slots[0]
+            if move.categories < 2:
+                return 0
+            current = codes[slot]
+            if current >= move.categories:  # inactive: any category (canonical() puts "absent" back if it stays so)
+                codes[slot] = self.rng.integers(0, move.categories)
+                return 1
+            choice = self.rng.integers(0, move.categories - 1)
+            codes[slot] = choice if choice < current else choice + 1
+            return 1
+        bits = codes[move.slots]
+        if bits[0] > 1:  # inactive subset
+            return 0
+        on, off = np.nonzero(bits == 1)[0], np.nonzero(bits == 0)[0]
+        size = on.size
+        options = []
+        if on.size and off.size and budget >= 2:
+            options.append("swap")
+        if size < move.max_size and off.size:
+            options.append("add")
+        if size > move.min_size and on.size:
+            options.append("remove")
+        if not options:
+            return 0
+        kind = options[self.rng.integers(len(options))]
+        if kind == "swap":
+            bits[self.rng.choice(on)], bits[self.rng.choice(off)] = 0, 1
+            changed = 2
+        elif kind == "add":
+            bits[self.rng.choice(off)] = 1
+            changed = 1
+        else:
+            bits[self.rng.choice(on)] = 0
+            changed = 1
+        codes[move.slots] = bits
+        return changed
+
+    def candidates(self) -> Tuple[np.ndarray, np.ndarray]:
+        """Half from a scrambled Sobol sequence over the box, each coordinate moved with probability min(1, 20/d)
+        (Eriksson et al., 2019, app. D); half Gaussian around the centre with the side of the box as deviation."""
+        total = self.options.n_candidates
+        d_x = self.layout.d_x
+        sobol_count = total // 2
+        gauss_count = total - sobol_count
+        parts_n, parts_c = [], []
+        if d_x:
+            seed = int(self.rng.integers(0, 2 ** 31 - 1))
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                unit = qmc.Sobol(d_x, scramble=True, seed=seed).random(sobol_count)
+            points = self.low + unit * (self.high - self.low)
+            keep = self.rng.random((sobol_count, d_x)) >= min(1.0, 20.0 / d_x)
+            points[keep] = np.broadcast_to(self.center_n, points.shape)[keep]
+            side = self.high - self.low
+            gauss = self.center_n + self.rng.normal(size=(gauss_count, d_x)) * side
+            gauss = np.clip(gauss, self.low, self.high)
+            parts_n = [points, gauss]
+        else:
+            parts_n = [np.zeros((sobol_count, 0)), np.zeros((gauss_count, 0))]
+        parts_c = [self._perturb_categorical(sobol_count), self._perturb_categorical(gauss_count)]
+        xn = np.vstack(parts_n)
+        xc = np.vstack(parts_c)
+        return self.layout.canonical(xn, xc, self.rng)
+
+    # -------------------------------------------------- local search
+
+    def _score(self, xn: np.ndarray, xc: np.ndarray) -> np.ndarray:
+        return log_ei(self.model, self.best_value, xn, xc)[0]
+
+    def _numeric_step(self, xn: np.ndarray, xc: np.ndarray, value: float) -> Tuple[np.ndarray, np.ndarray, float]:
+        """A few iterations of L-BFGS-B on the active numeric coordinates within the box, then the grid."""
+        active_n, _ = self.layout.active(xn[None, :], xc[None, :])
+        free = np.nonzero(active_n[0])[0]
+        if free.size == 0:
+            return xn, xc, value
+        lows, highs = self.low[free], self.high[free]
+        start = np.clip(xn[free], lows, highs)
+        mask = np.zeros((1, self.layout.d_x), dtype=bool)
+        mask[0, free] = True
+
+        def negative(sub: np.ndarray) -> Tuple[float, np.ndarray]:
+            point = xn.copy()
+            point[free] = sub
+            v, g = log_ei(self.model, self.best_value, point[None, :], xc[None, :], gradient=True, active=mask)
+            assert g is not None
+            if not np.isfinite(v[0]):
+                return 1e300, np.zeros_like(sub)
+            return -float(v[0]), -g[0, free]
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            result = minimize(negative, start, jac=True, method="L-BFGS-B", bounds=list(zip(lows, highs)),
+                              options={"maxiter": self.options.numeric_iterations})
+        moved = xn.copy()
+        moved[free] = result.x
+        cn, cc = self.layout.canonical(moved[None, :], xc[None, :], self.rng)
+        new_value = float(self._score(cn, cc)[0])
+        if new_value > value:
+            return cn[0], cc[0], new_value
+        return xn, xc, value
+
+    def _categorical_step(self, xn: np.ndarray, xc: np.ndarray, value: float) -> Tuple[np.ndarray, np.ndarray, float]:
+        """One random neighbour at Hamming distance 1 (a swap, addition or removal in a subset) within the ball,
+        accepted if it improves (Wan et al., 2021, sec. 3.1)."""
+        moves = self.layout.moves
+        if not moves:
+            return xn, xc, value
+        for _ in range(3):  # a few tries to find a move that keeps the point in the ball
+            move = moves[self.rng.integers(len(moves))]
+            codes = xc.copy()
+            if self._apply_move(codes, move, 2) == 0:
+                continue
+            cn, cc = self.layout.canonical(xn[None, :], codes[None, :], self.rng)
+            if int((cc[0] != self.center_c).sum()) > self.radius:
+                continue
+            new_value = float(self._score(cn, cc)[0])
+            if new_value > value:
+                return cn[0], cc[0], new_value
+            return xn, xc, value
+        return xn, xc, value
+
+    def local_search(self, xn: np.ndarray, xc: np.ndarray, value: float) -> Tuple[np.ndarray, np.ndarray, float]:
+        """Interleaved steps (Wan et al., 2021, sec. 3.2). The numeric step runs again only after the categorical part
+        changed: with the same categories it would start from where the last one stopped (decision ours: it was most
+        of the cost of a proposal on small domains)."""
+        stale = 0
+        numeric_pending = True
+        for _ in range(self.options.max_steps):
+            before = value
+            codes = xc
+            xn, xc, value = self._categorical_step(xn, xc, value)
+            if xc is not codes:
+                numeric_pending = True
+            if numeric_pending:
+                xn, xc, value = self._numeric_step(xn, xc, value)
+                numeric_pending = False
+            stale = stale + 1 if value <= before else 0
+            if stale >= 3:  # neither step improved three times in a row
+                break
+        return xn, xc, value
+
+    def propose(self, evaluated: set) -> Tuple[np.ndarray, np.ndarray]:
+        """The best point found that is not one of the ``evaluated`` keys."""
+        xn, xc = self.candidates()
+        xn = np.vstack([xn, self.center_n[None, :]])
+        xc = np.vstack([xc, self.center_c[None, :]])
+        scores = self._score(xn, xc)
+        order = np.argsort(-scores, kind="stable")
+        found: List[Tuple[float, np.ndarray, np.ndarray]] = []
+        seen = set()
+        for index in order:
+            key = Layout.key(xn[index], xc[index])
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append((float(scores[index]), xn[index], xc[index]))
+            if len(found) >= self.options.n_local_search:
+                break
+        results = [self.local_search(n.copy(), c.copy(), s) for s, n, c in found]
+        results += [(n, c, s) for s, n, c in found]
+        for index in order[:64]:
+            results.append((xn[index], xc[index], float(scores[index])))
+        results.sort(key=lambda item: -item[2])
+        for n, c, _ in results:
+            if self.layout.has_permutations or Layout.key(n, c) not in evaluated:
+                return n, c
+        # Every candidate was evaluated already: a random point of the box.
+        point = self.low + self.rng.random(self.layout.d_x) * (self.high - self.low)
+        rn, rc = self.layout.canonical(point[None, :], self._perturb_categorical(1), self.rng)
+        return rn[0], rc[0]

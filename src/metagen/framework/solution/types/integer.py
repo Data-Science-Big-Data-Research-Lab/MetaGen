@@ -50,7 +50,7 @@ class Integer(BaseType):
         definition = self.get_definition()
 
         if not definition.check_value(value):
-            _, min_value, max_value, step = definition.get_attributes()
+            min_value, max_value, step = definition.min_value, definition.max_value, definition.step
             grid = f", on the grid of step {step} from {min_value}" if step is not None else ""
             raise ValueError(
                 f"The value provided must be a int in the range [{min_value}, {max_value}]{grid}, not {value!r}")
@@ -73,7 +73,8 @@ class Integer(BaseType):
         """
         Initialize the Integer variable with a random integer value in the defined ranges considering the step size.
         """
-        _, min_value, max_value, step = self.get_definition().get_attributes()
+        numeric = self.get_definition()
+        min_value, max_value, step = numeric.min_value, numeric.max_value, numeric.step
         if self.get_definition().log:
             self.set(_log_draw(min_value, max_value))
             return
@@ -100,7 +101,8 @@ class Integer(BaseType):
         # reached one integer too far and its upper end one too short, and a limit
         # narrower than a step left the value alone: with RelativeAlteration(0.2) a
         # bit at 0 never flipped and an integer in [0, 4] could only go down.
-        _, min_value, max_value, step = self.get_definition().get_attributes()
+        numeric = self.get_definition()
+        min_value, max_value, step = numeric.min_value, numeric.max_value, numeric.step
         if self.get_definition().log:
             self._mutate_on_log(min_value, max_value, alteration_limit)
             return

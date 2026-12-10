@@ -152,6 +152,8 @@ Internally every definition answers ``get_attributes()`` with a tuple whose firs
 * ``("SUBSET", [elements], minimum size, maximum size)`` for a subset.
 * In a structure with a definition per position, the attributes of the element are a tuple with the attributes of each position.
 
+An integer or a real definition also gives its bounds by name: ``min_value``, ``max_value`` and ``step``, besides ``log``.
+
 The details of the definition are described in the `Core`_.
 
 =================
@@ -192,6 +194,7 @@ Core
 .. inheritance-diagram:: metagen.framework.domain.core
     :top-classes: metagen.framework.domain.core.Base, metagen.framework.domain.core.BaseStructureDefinition
     :parts: 1
+    :private-bases:
 
 Base
 ----------
@@ -212,13 +215,13 @@ IntegerDefinition
 ----------------------------
 .. autoclass:: metagen.framework.domain.IntegerDefinition
     :members:
-    :show-inheritance:
+    :inherited-members:
 
 RealDefinition
 ----------------------------
 .. autoclass:: metagen.framework.domain.RealDefinition
     :members:
-    :show-inheritance:
+    :inherited-members:
 
 CategoricalDefinition
 ----------------------------

@@ -18,6 +18,8 @@ Strain properties
 .. autoclass:: metagen.metaheuristics.StrainProperties
     :members:
 
+.. autofunction:: metagen.metaheuristics.tuning_strains
+
 The strain classes
 ------------------
 
