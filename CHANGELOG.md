@@ -33,11 +33,18 @@ What 1.8.0 deprecated:
 - The module paths of the 1.x releases that were renamed, such as `metagen.metaheuristics.ga`
   or `metagen.metaheuristics.cvoa.cvoa_local`: importing one fails, as for any module that does
   not exist; the documentation uses the current ones.
-- `CVOA.infect_individuals` and `CVOA.update_new_infected_population`; use
-  `CVOA.infect_individuals_from` and `CVOA.admit`.
-- `BaseDefinition.get_by_index`, `BaseStructureDefinition.is_base`,
-  `BaseStructureDefinition.check_base_value`, `Primitives.is_basic_vector_sequence_value`
-  and `Primitives.is_layer_vector_sequence_value`.
+- `CVOA.infect_individuals` and `CVOA.update_new_infected_population`; the class methods
+  `CVOA.infect_individuals_from` and `CVOA.admit` take the state of the pandemic and the
+  properties of the strain: `cvoa.infect_individuals(carrier, distance, n)` is
+  `type(cvoa).infect_individuals_from(cvoa.global_state, cvoa.fitness_function,
+  cvoa.strain_properties, carrier, distance, n, cvoa.time)`, and
+  `cvoa.update_new_infected_population(population, individual)` is
+  `type(cvoa).admit(cvoa.global_state, cvoa.strain_properties, population, individual)`.
+- `BaseDefinition.get_by_index(i)`, which is `core.get(core.variable_list()[i])`;
+  `BaseStructureDefinition.check_base_value(value, index)`, which is
+  `structure.get_base(index).check_value(value)`; and `BaseStructureDefinition.is_base`,
+  `Primitives.is_basic_vector_sequence_value` and `Primitives.is_layer_vector_sequence_value`,
+  which the package does not use.
 - The names of `metagen.framework.solution.literals` other than `Basic`, `BasicVector`,
   `SolLayer`, `SolLayerVector`, `SolVector` and `InputValue`.
 

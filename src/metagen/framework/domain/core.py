@@ -72,9 +72,11 @@ class Base(ABC):
 
     def get_type(self) -> METAGEN_TYPE:
         """
-        Return the internal type of the definition which can be one of: I, R, C, D or S.
+        Return the kind of the definition, the first element of its attributes: one of
+        ``"INTEGER"``, ``"REAL"``, ``"CATEGORICAL"``, ``"PERMUTATION"``, ``"SUBSET"``,
+        ``"DEFINITION"``, ``"STATIC"`` and ``"DYNAMIC"``.
 
-        :return: The internal type of the definition.
+        :return: The kind of the definition.
         :rtype: METAGEN_TYPE
         """
         return self._meta_type
@@ -138,7 +140,8 @@ class _NumericDefinition(Base):
         """
         The smallest value the variable takes.
 
-        :return: The minimum.
+        :return: The minimum: an int for an integer, and the number it was
+            defined with, an int or a float, for a real.
         """
         return self._min_value
 
@@ -147,7 +150,8 @@ class _NumericDefinition(Base):
         """
         The largest value the variable takes.
 
-        :return: The maximum.
+        :return: The maximum: an int for an integer, and the number it was
+            defined with, an int or a float, for a real.
         """
         return self._max_value
 
@@ -156,7 +160,7 @@ class _NumericDefinition(Base):
         """
         The step of the grid of values, from the minimum, or None for every value of the range.
 
-        :return: The step, or None.
+        :return: The step, of the same kind as the bounds, or None.
         """
         return self._step
 
