@@ -23,4 +23,3 @@ SolLayer: TypeAlias = Dict[str, Basic]
 SolLayerVector: TypeAlias = List[SolLayer]
 SolVector: TypeAlias = Union[BasicVector, SolLayerVector]
 InputValue: TypeAlias = Union[Basic, SolLayer, SolVector]
-

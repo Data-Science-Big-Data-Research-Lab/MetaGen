@@ -124,7 +124,6 @@ def test_the_algorithms_the_suite_runs_are_every_metaheuristic_the_package_expor
     assert refused == set(GENETIC)
 
 
-
 def test_what_version_2_removed_is_gone():
     # Deprecated in 1.8.0 and removed in 2.0.0.
     from metagen.framework.domain import BaseDefinition, BaseStructureDefinition

@@ -76,6 +76,7 @@ class Primitives:
                     for k, v in list(value.items()))
         return r
 
+
 @final
 class Messages:
     """
