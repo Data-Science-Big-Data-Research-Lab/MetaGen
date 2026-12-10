@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
-Version 2.0.0, in preparation.
+MetaGen 2.0.0 removes the module paths, names and methods that 1.8.0 deprecated; runs
+`GaussianProcessSearch` on a Gaussian process written for MetaGen, so the whole package is under
+GPL-3.0-or-later; lets an integer or a real definition give its bounds by name; and adds strains
+of CVOA set up to tune hyperparameters. A `Domain` pickled by 1.1.0 or a later release loads and
+works in 2.0.0.
 
 ### New
 
