@@ -24,8 +24,7 @@ Version 2.0.0, in preparation.
   starts from a scrambled Sobol sequence. Runs with a seed give other results than in 1.9.0.
 - **The whole package is under GPL-3.0-or-later**, with no third-party code in it.
 - **`IntegerDefinition` and `RealDefinition` name their bounds**: `min_value`, `max_value` and
-  `step`, besides `log` and `get_attributes()`. Both are built on one numeric definition, so
-  a `Domain` saved with `pickle` by a 1.x release does not load in 2.0; define it again.
+  `step`, besides `log` and `get_attributes()`.
 
 ### Removed
 

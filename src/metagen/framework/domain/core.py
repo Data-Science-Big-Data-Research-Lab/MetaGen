@@ -102,6 +102,25 @@ class _NumericDefinition(Base):
         self._step = step
         self._log: bool = bool(log)
 
+    def __setstate__(self, state: Dict[str, Any]) -> None:
+        """
+        Restore a definition from a pickle, including one written by a 1.x release, whose
+        attributes carried the name of the class.
+
+        :param state: The attributes of the pickled definition.
+        :type state: dict
+        """
+        # In 1.x each class held its own private attributes (_IntegerDefinition__min_value...),
+        # and a Domain pickled then loaded here and failed at its first use with an
+        # AttributeError on a name the user never wrote.
+        for prefix in ("_IntegerDefinition__", "_RealDefinition__"):
+            for name in ("min_value", "max_value", "step", "log"):
+                if prefix + name in state:
+                    state["_" + name] = state.pop(prefix + name)
+        # The releases before the logarithmic scale pickled no log.
+        state.setdefault("_log", False)
+        self.__dict__.update(state)
+
     @staticmethod
     @abstractmethod
     def _check_range(min_value: Any, max_value: Any, step: Any) -> None:
