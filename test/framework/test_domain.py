@@ -112,3 +112,12 @@ def test_a_numeric_definition_names_its_bounds_and_survives_pickle(definition, e
     copy = pickle.loads(pickle.dumps(definition))
     assert copy.get_attributes() == definition.get_attributes() and copy.log == definition.log
     assert str(copy) == str(definition)
+
+
+@pytest.mark.parametrize("definition", [IntegerDefinition(0, 10), RealDefinition(0.0, 1.0)])
+@pytest.mark.parametrize("value", [10 ** 400, -10 ** 400])
+def test_a_number_beyond_the_range_of_a_float_is_rejected(definition, value):
+    # An int beyond what a float holds: the check said no for an integer variable in 1.x,
+    # and the numeric definition shared by both raised OverflowError instead.
+    assert definition.check_value(value) is False
+

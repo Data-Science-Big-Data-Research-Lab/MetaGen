@@ -83,37 +83,36 @@ class Base(ABC):
 class _NumericDefinition(Base):
     """
     What an integer and a real definition share: a minimum, a maximum, an optional step from
-    the minimum and an optional logarithmic scale. A subclass says what counts as one of its
-    numbers and when a number lies on the grid of its step.
+    the minimum and an optional logarithmic scale. Each subclass checks its own values.
     """
     # IntegerDefinition and RealDefinition were the same hundred lines twice, and every change
     # to the numbers (F-58, F-75, the logarithmic scale) had to be made in both (O-10 and OF-16
-    # of the independent audit). Since 2.0.0: the attributes are this class's, so a Domain
-    # pickled by a 1.x release does not load.
+    # of the independent audit). check_value stays in each subclass: written once here, with a
+    # call per step, it was 1.5 to 1.7 times slower, on the path that EF-14 of the independent
+    # audit had made fast, and NaN, which only a real can be, was tested on integers too, where
+    # math.isnan overflowed beyond the range of a float (2.0.0 review, 10 dec 2026).
 
     def __init__(self, meta_type: METAGEN_TYPE, min_value: Any, max_value: Any, step: Any = None,
                  log: bool = False):
         self._check_range(min_value, max_value, step)
         Preconditions.log_scale(min_value, step, log)
         Base.__init__(self, meta_type)
-        self.__min_value = min_value
-        self.__max_value = max_value
-        self.__step = step
-        self.__log: bool = bool(log)
+        self._min_value = min_value
+        self._max_value = max_value
+        self._step = step
+        self._log: bool = bool(log)
 
     @staticmethod
     @abstractmethod
     def _check_range(min_value: Any, max_value: Any, step: Any) -> None:
-        """Refuse a minimum, maximum and step that do not make a range of this kind of number."""
+        """
+        Refuse a minimum, maximum and step that do not make a range of this kind of number.
 
-    @staticmethod
-    @abstractmethod
-    def _is_number(value: Any) -> bool:
-        """Whether a value is a number of this kind, whatever its magnitude."""
-
-    @abstractmethod
-    def _on_grid(self, numeric: Any) -> bool:
-        """Whether a number within the range lies on the grid of the step, from the minimum."""
+        :param min_value: The minimum of the range.
+        :param max_value: The maximum of the range.
+        :param step: The step of the grid, or None.
+        :raises ValueError: if they do not make a range of this kind of number.
+        """
 
     @property
     def min_value(self) -> Any:
@@ -122,7 +121,7 @@ class _NumericDefinition(Base):
 
         :return: The minimum.
         """
-        return self.__min_value
+        return self._min_value
 
     @property
     def max_value(self) -> Any:
@@ -131,7 +130,7 @@ class _NumericDefinition(Base):
 
         :return: The maximum.
         """
-        return self.__max_value
+        return self._max_value
 
     @property
     def step(self) -> Any:
@@ -140,7 +139,7 @@ class _NumericDefinition(Base):
 
         :return: The step, or None.
         """
-        return self.__step
+        return self._step
 
     @property
     def log(self) -> bool:
@@ -152,7 +151,7 @@ class _NumericDefinition(Base):
         :return: True on a logarithmic scale.
         :rtype: bool
         """
-        return self.__log
+        return self._log
 
     def get_attributes(self) -> Any:
         """
@@ -160,25 +159,7 @@ class _NumericDefinition(Base):
 
         :return: A tuple with the type, minimum value, maximum value and step value.
         """
-        return self.get_type(), self.__min_value, self.__max_value, self.__step
-
-    def check_value(self, value: Any) -> bool:
-        """
-        Checks if the provided value is a valid number of the definition: of its kind,
-        within its range and on the grid of its step.
-
-        :param value: The value to be checked.
-        :type value: Any
-        :return: True if the value is valid, False otherwise.
-        :rtype: bool
-        """
-        if not self._is_number(value):
-            return False
-        numeric = float(value) if self.get_type() == R else int(value)
-        # NaN is no number of any range: every comparison with it is false, so it passed (F-75).
-        if math.isnan(numeric) or numeric < self.__min_value or numeric > self.__max_value:
-            return False
-        return self.__step is None or self._on_grid(numeric)
+        return self._meta_type, self._min_value, self._max_value, self._step
 
     def __str__(self):
         """
@@ -187,9 +168,9 @@ class _NumericDefinition(Base):
         :return: A string representation of the definition.
         :rtype: str
         """
-        return "[" + super().get_type() + "] " + "{Minimum = " + str(self.__min_value) + \
-            ", Maximum = " + str(self.__max_value) + \
-            ", Step = " + str(self.__step) + (", Log" if self.__log else "") + "}"
+        return "[" + super().get_type() + "] " + "{Minimum = " + str(self._min_value) + \
+            ", Maximum = " + str(self._max_value) + \
+            ", Step = " + str(self._step) + (", Log" if self._log else "") + "}"
 
 
 class IntegerDefinition(_NumericDefinition):
@@ -233,17 +214,28 @@ class IntegerDefinition(_NumericDefinition):
     def _check_range(min_value: Any, max_value: Any, step: Any) -> None:
         Preconditions.Integer.range(min_value, max_value, step)
 
-    @staticmethod
-    def _is_number(value: Any) -> bool:
+    def check_value(self, value: Any) -> bool:
+        """
+        Checks if the provided value is a valid integer of the definition: an integer, within
+        its range and on the grid of its step.
+
+        :param value: The value to be checked.
+        :type value: Any
+        :return: True if the value is valid, False otherwise.
+        :rtype: bool
+        """
         # numbers.Integral rather than int, so that a numpy integer counts, and bool ruled out
         # explicitly, since it is a subclass of int and True passed as a valid integer (A-08).
         # type(value) is int first: the check against the abstract class is several times
         # slower, and an int is what the mutation and the draws give (EF-14 of the independent audit).
-        return type(value) is int or (not isinstance(value, bool) and isinstance(value, numbers.Integral))
-
-    def _on_grid(self, numeric: Any) -> bool:
-        # With a step of 5 from 0, 3 was taken and reached the user's fitness function (F-75).
-        return (numeric - self.min_value) % self.step == 0
+        if type(value) is not int and (isinstance(value, bool) or not isinstance(value, numbers.Integral)):
+            return False
+        numeric = int(value)
+        if numeric < self._min_value or numeric > self._max_value:
+            return False
+        # On the grid of the step, from the minimum: with a step of 5 from 0, 3 was taken and
+        # reached the user's fitness function (F-75).
+        return self._step is None or (numeric - self._min_value) % self._step == 0
 
     def get_attributes(self) -> IntAttr:
         """
@@ -252,7 +244,9 @@ class IntegerDefinition(_NumericDefinition):
         :return: A tuple containing the integer type, minimum value, maximum value and step value of the IntegerDefinition instance.
         :rtype: IntAttr
         """
-        return cast(IntAttr, super().get_attributes())
+        # Built here rather than by the parent: through super() it took three times as long.
+        attributes: IntAttr = (I, self._min_value, self._max_value, self._step)
+        return attributes
 
 
 class RealDefinition(_NumericDefinition):
@@ -296,17 +290,35 @@ class RealDefinition(_NumericDefinition):
     def _check_range(min_value: Any, max_value: Any, step: Any) -> None:
         Preconditions.Real.range(min_value, max_value, step)
 
-    @staticmethod
-    def _is_number(value: Any) -> bool:
+    def check_value(self, value: Any) -> bool:
+        """
+        Checks if the provided value is a valid real of the definition: a number, within its
+        range and on the grid of its step.
+
+        :param value: The value to be checked.
+        :type value: Any
+        :return: True if the value is valid, False otherwise.
+        :rtype: bool
+        """
         # numbers.Real rather than float: isinstance(1, float) is False, so a real variable
         # rejected 1, and a numpy float32 too; bool ruled out as for an integer (A-08). A float
         # or an int first, for speed (EF-14 of the independent audit).
-        return type(value) is float or type(value) is int \
-            or (not isinstance(value, bool) and isinstance(value, numbers.Real))
-
-    def _on_grid(self, numeric: Any) -> bool:
-        # Up to the rounding of the division: with a step of 0.25, 0.3 was taken (F-75).
-        position = (numeric - self.min_value) / self.step
+        if type(value) is not float and type(value) is not int \
+                and (isinstance(value, bool) or not isinstance(value, numbers.Real)):
+            return False
+        try:
+            numeric = float(value)
+        except OverflowError:
+            # An integer beyond the range of a float is beyond any range a real can have.
+            return False
+        # NaN is no number of any range: every comparison with it is false, so it passed (F-75).
+        if math.isnan(numeric) or numeric < self._min_value or numeric > self._max_value:
+            return False
+        if self._step is None:
+            return True
+        # On the grid of the step, from the minimum, up to the rounding of the division: with a
+        # step of 0.25, 0.3 was taken (F-75).
+        position = (numeric - self._min_value) / self._step
         return abs(position - round(position)) <= 1e-9 * max(1.0, abs(position))
 
     def get_attributes(self) -> RealAttr:
@@ -316,7 +328,8 @@ class RealDefinition(_NumericDefinition):
         :return: A tuple containing the real number type, minimum value, maximum value and step value of the RealDefinition instance.
         :rtype: RealAttr
         """
-        return cast(RealAttr, super().get_attributes())
+        attributes: RealAttr = (R, self._min_value, self._max_value, self._step)
+        return attributes
 
 
 class CategoricalDefinition(Base):
